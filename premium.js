@@ -84,6 +84,8 @@
     founders_sold_out: ["Founders' Lifetime is sold out or all remaining seats are in checkout. Try again in about 30 minutes.", 'err'],
     hold_exists: ["You already have a Founders' checkout open. Finish it, or try again in about 30 minutes.", 'err'],
     already_lifetime: ["This email already has Founders' Lifetime.", 'ok'],
+    checkout_busy: ['Checkout is already opening. Please wait a moment and try again.', 'err'],
+    payment_confirming: ['Your previous payment is being confirmed. Please wait a moment and do not pay again.', 'ok'],
     rate_limited: ['Too many tries. Please wait a while and try again.', 'err'],
     rate_limited_global: ['Checkout is busy right now. Please try again in an hour.', 'err'],
     founders_sign_in: ["Founders' Lifetime is sold in the app. Sign in to Bitcoin Quest to buy it.", 'err'],
@@ -172,6 +174,13 @@
       credentials: 'omit'
     }).then(function (r) { return r.json().catch(function () { return {}; }); })
       .then(function (out) {
+        if (out && out.ok && out.portal === true) {
+          msg.textContent = 'This email already has a Premium subscription. Sign in to Bitcoin Quest and open Manage subscription.';
+          msg.className = 'msg ok';
+          btn.disabled = false;
+          resetTurnstile();
+          return;
+        }
         if (out && out.ok && typeof out.url === 'string' && /^https:\/\/checkout\.stripe\.com\//.test(out.url)) {
           location.assign(out.url);
           return;

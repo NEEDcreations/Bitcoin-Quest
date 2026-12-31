@@ -19,6 +19,7 @@ const COL = Object.freeze({
     // card fingerprint ('c_') that already had a free trial.
     trialMarkers: 'premium_trial_markers',
     adminAudit: 'premium_admin_audit',
+    checkoutSessions: 'premium_checkout_sessions',
 });
 
 // Financial and audit records. Never deleted by account deletion or any
@@ -62,6 +63,7 @@ async function purgePremiumForAccount(db, uid, nowMs) {
         (await db.collection(COL.orders).where('emailKey', '==', k).get()).docs.forEach(function (d) { orderDocs.push(d); });
     }
     const seen = new Set();
+    const checkoutOrderEmails = new Set(orderDocs.map(function (d) { return d.data().emailKey; }).filter(Boolean));
     for (const d of orderDocs) {
         if (seen.has(d.id)) continue;
         seen.add(d.id);
@@ -109,6 +111,29 @@ async function purgePremiumForAccount(db, uid, nowMs) {
     const drop = [entRef, db.collection(COL.allowance).doc(uid), db.collection(COL.rate).doc(uid)]
         .concat(holdKeys.map(function (k) { return db.collection(COL.rate).doc(foundersCooldownId(k)); }))
         .concat(claimed.docs.map(function (d) { return d.ref; }));
+    // Temporary checkout state: customers, open sessions and email links.
+    const accountHash = function (kind, value) {
+        return (kind === 'uid' ? 'u_' : 'e_') + crypto.createHash('sha256').update(JSON.stringify([kind, String(value)])).digest('hex').slice(0, 40);
+    };
+    const checkoutLinks = await db.collection(COL.checkoutSessions).where('uid', '==', uid).get();
+    const checkoutOwners = [accountHash('uid', uid)];
+    const checkoutEmails = new Set(keys.concat(Array.from(checkoutOrderEmails)));
+    checkoutLinks.docs.forEach(function (d) {
+        drop.push(d.ref);
+        if (d.id && d.id.indexOf('link_') === 0) checkoutEmails.add(d.id.slice(5));
+    });
+    checkoutEmails.forEach(function (k) {
+        checkoutOwners.push(accountHash('email', k));
+        drop.push(db.collection(COL.checkoutSessions).doc('grant_' + k));
+        drop.push(db.collection(COL.checkoutSessions).doc('link_' + k));
+    });
+    checkoutOwners.forEach(function (owner) {
+        drop.push(db.collection(COL.checkoutSessions).doc(owner));
+        ['monthly', 'yearly', 'founders'].forEach(function (plan) {
+            drop.push(db.collection(COL.checkoutSessions).doc(owner + '_' + plan));
+        });
+    });
+
     for (const r of drop) {
         const s = await r.get();
         if (s.exists) { await r.delete(); out.deleted++; }

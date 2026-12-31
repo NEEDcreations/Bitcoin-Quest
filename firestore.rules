@@ -3425,6 +3425,7 @@ service cloud.firestore {
     match /premium_counters/{docId} { allow read, write: if false; }
     match /premium_events/{docId} { allow read, write: if false; }
     match /premium_review/{docId} { allow read, write: if false; }
+    match /premium_checkout_sessions/{docId} { allow read, write: if false; }
     match /premium_rate/{docId} { allow read, write: if false; }
     match /premium_config/{docId} { allow read, write: if false; }
     match /premium_allowance_ledger/{docId} { allow read, write: if false; }

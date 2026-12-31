@@ -124,12 +124,33 @@ function setup(opts) {
     const btcInvoices = {};
     const a_ts = [];
     let idn = 0;
+    // Stateful mock additions for customer creation, subscription checks and session reuse.
+    const smock = { customers: 0, subs: [], sessions: {}, refunds: [] };
+    const reply = function (body, status) {
+        const st = status || 200;
+        return { ok: st >= 200 && st < 300, status: st, json: async function () { return clone(body); } };
+    };
     const fetchMock = async function (url, init) {
         calls.push({ url: url, init: init });
         if (o.providerDown) return { ok: false, status: 503, json: async function () { return {}; } };
+        if (url === 'https://api.stripe.com/v1/customers' && init.method === 'POST') {
+            if (o.customerFail) return reply({ error: { code: 'api_error' } }, 500);
+            return reply({ id: 'cus_new_' + (++smock.customers) });
+        }
+        if (url.indexOf('https://api.stripe.com/v1/subscriptions?') === 0 && init.method === 'GET') {
+            const customer = new URL(url).searchParams.get('customer');
+            if (o.subscriptionListFail) return reply({ error: { code: 'api_error' } }, 503);
+            return reply({ data: smock.subs.filter(function (s) { return s.customer === customer; }), has_more: false });
+        }
+        const plainSession = url.match(/^https:\/\/api\.stripe\.com\/v1\/checkout\/sessions\/([A-Za-z0-9_]+)$/);
+        if (plainSession && init.method === 'GET') {
+            const ss = smock.sessions[plainSession[1]];
+            return ss ? reply(ss) : reply({ error: { code: 'resource_missing' } }, 404);
+        }
         const exm = url.match(/^https:\/\/api\.stripe\.com\/v1\/checkout\/sessions\/([A-Za-z0-9_]+)\/expire$/);
         if (exm && init.method === 'POST') {
             if (o.expireFail || (o.expireFailIds && o.expireFailIds.has(exm[1]))) return { ok: false, status: 500, json: async function () { return { error: { code: 'api_error' } }; } };
+            if (smock.sessions[exm[1]]) smock.sessions[exm[1]].status = 'expired';
             return { ok: true, status: 200, json: async function () { return { id: exm[1], status: 'expired' }; } };
         }
         const ivm = url.match(/^https:\/\/api\.stripe\.com\/v1\/invoices\/([A-Za-z0-9_]+)$/);
@@ -139,7 +160,7 @@ function setup(opts) {
         }
         const sbm = url.match(/^https:\/\/api\.stripe\.com\/v1\/subscriptions\/([A-Za-z0-9_]+)$/);
         if (sbm && init.method === 'GET') {
-            const sb = o.subs && o.subs[sbm[1]];
+            const sb = (o.subs && o.subs[sbm[1]]) || smock.subs.find(function (s) { return s.id === sbm[1]; });
             return sb ? { ok: true, status: 200, json: async function () { return clone(sb); } } : { ok: false, status: 404, json: async function () { return {}; } };
         }
         const ssm = url.match(/^https:\/\/api\.stripe\.com\/v1\/checkout\/sessions\?limit=1&subscription=([A-Za-z0-9_]+)$/);
@@ -153,7 +174,12 @@ function setup(opts) {
             return { ok: true, status: 200, json: async function () { return { data: inv ? [{ invoice: inv }] : [] }; } };
         }
         if (url.indexOf('https://api.stripe.com/v1/checkout/sessions') === 0 && init.method === 'POST') {
-            return { ok: true, status: 200, json: async function () { return { id: 'cs_test_' + (++idn), url: 'https://checkout.stripe.test/' + idn }; } };
+            return { ok: true, status: 200, json: async function () {
+                const id = 'cs_test_' + (++idn);
+                const form = new URLSearchParams(init.body || '');
+                smock.sessions[id] = { id: id, url: 'https://checkout.stripe.test/' + idn, status: 'open', expires_at: Number(form.get('expires_at')) || 0 };
+                return { id: id, url: 'https://checkout.stripe.test/' + idn };
+            } };
         }
         const sm = url.match(/^https:\/\/api\.stripe\.com\/v1\/checkout\/sessions\/([A-Za-z0-9_]+)\?/);
         if (sm && init.method === 'GET') {
@@ -253,7 +279,7 @@ function setup(opts) {
     // Confirmed 18+ (over18 is server-set by confirmAge18). Age tests override these docs.
     db.store.set('users/old', { displayName: 'Old', over18: true });
     db.store.set('users/new', { displayName: 'New', over18: true });
-    return { db: db, h: h, clock: clock, calls: calls, btcInvoices: btcInvoices, ts: a_ts, env: envObj };
+    return { db: db, h: h, clock: clock, calls: calls, btcInvoices: btcInvoices, ts: a_ts, env: envObj, smock: smock };
 }
 function ctx(uid, extra) {
     return { auth: { uid: uid, token: Object.assign({ firebase: { sign_in_provider: 'password' }, email: uid + '@example.com', email_verified: true }, extra || {}) }, app: {} };
@@ -285,6 +311,7 @@ function req(raw, headers, extra) {
     return Object.assign({ method: 'POST', rawBody: raw, headers: hs, get: function (k) { return hs[k.toLowerCase()]; } }, extra || {});
 }
 function bodyOf(call) { return decodeURIComponent(call.init.body); }
+function checkoutCalls(a) { return a.calls.filter(function (c) { return c.url === 'https://api.stripe.com/v1/checkout/sessions' && c.init.method === 'POST'; }); }
 
 // ---------- pricing
 test('prices: card $5/$50/$150, Lightning 10% off yearly/founders/months', async function () {
@@ -425,7 +452,7 @@ test('card checkout: server amount, client amount ignored, src tag in metadata',
     const a = setup();
     const out = await a.h.createPremiumCheckout({ plan: 'yearly', rail: 'card', amountCents: 1, price: 1, src: 'YT-1217' }, ctx('old'));
     assert.strictEqual(out.amountCents, 4750);
-    const body = bodyOf(a.calls[0]);
+    const body = bodyOf(checkoutCalls(a)[0]);
     assert.ok(body.indexOf('line_items[0][price_data][unit_amount]=4750') !== -1);
     assert.ok(body.indexOf('line_items[0][price_data][recurring][interval]=year') !== -1);
     assert.ok(body.indexOf('mode=subscription') !== -1);
@@ -435,7 +462,7 @@ test('card checkout: server amount, client amount ignored, src tag in metadata',
     assert.ok(body.indexOf('subscription_data[metadata][src]=yt-1217') !== -1);
     assert.ok(body.indexOf('trial_end') === -1);
     assert.ok(body.indexOf('success_url=https://dev.bitcoineducation.quest/') !== -1);
-    assert.strictEqual(a.calls[0].init.headers['Idempotency-Key'], 'bq-checkout-' + out.orderId);
+    assert.strictEqual(checkoutCalls(a)[0].init.headers['Idempotency-Key'], premium.checkoutIdempotencyKey(premium.checkoutAccount('uid', 'old'), 'yearly', a.clock.now));
     assert.ok(/^Bearer sk_test_/.test(a.calls[0].init.headers.Authorization));
     const order = a.db.store.get('premium_orders/' + out.orderId);
     assert.strictEqual(order.uid, 'old');
@@ -446,7 +473,27 @@ test('card checkout: server amount, client amount ignored, src tag in metadata',
     assert.strictEqual(premium.cleanSrc('yt-teaser'), 'yt-teaser');
 });
 
+function mirrorStripeEvent(a, event) {
+    if (!a || !a.smock || !event || !event.data) return;
+    const obj = event.data.object || {};
+    const sm = a.smock;
+    function add(id, customer, orderId) {
+        if (typeof id !== 'string' || !id) return;
+        if (!sm.subs.some(function (s) { return s.id === id; })) sm.subs.push({ id: id, customer: customer || null, status: 'active', orderId: orderId || null });
+    }
+    if (event.type === 'checkout.session.completed' || event.type === 'checkout.session.async_payment_succeeded') {
+        if (sm.sessions[obj.id] && (obj.payment_status === 'paid' || obj.payment_status === 'no_payment_required')) sm.sessions[obj.id].status = 'complete';
+        if (obj.subscription) add(obj.subscription, obj.customer, obj.client_reference_id);
+    } else if (event.type === 'invoice.paid') {
+        const parent = obj.parent && obj.parent.subscription_details;
+        add(obj.subscription || (parent && parent.subscription), obj.customer, null);
+    } else if (event.type === 'customer.subscription.updated' || event.type === 'customer.subscription.deleted') {
+        const s = sm.subs.find(function (x) { return x.id === obj.id; });
+        if (s) s.status = event.type === 'customer.subscription.deleted' ? 'canceled' : (obj.status || s.status);
+    }
+}
 async function stripePost(a, event, opts) {
+    mirrorStripeEvent(a, event);
     const o = opts || {};
     const t = Math.floor(a.clock.now / 1000) + (o.skew || 0);
     const s = stripeSigned(event, o.secret || FAKE_ENV.STRIPE_WEBHOOK_SECRET, t);
@@ -521,7 +568,10 @@ test('already subscribed / lifetime refused; portal needs a Stripe customer', as
     await rejects(a.h.createPremiumPortal({}, ctx('old')), 'no_customer');
     const out = await a.h.createPremiumCheckout({ plan: 'monthly', rail: 'card' }, ctx('old'));
     await stripePost(a, completed(out.orderId, 'cs_test_1', { amount_total: 475 }));
-    await rejects(a.h.createPremiumCheckout({ plan: 'yearly', rail: 'card' }, ctx('old')), 'already_subscribed');
+    const again = await a.h.createPremiumCheckout({ plan: 'yearly', rail: 'card' }, ctx('old'));
+    assert.strictEqual(again.portal, true);
+    assert.strictEqual(again.url, 'https://billing.stripe.test/p');
+    assert.strictEqual(checkoutCalls(a).length, 1);
     await rejects(a.h.createPremiumCheckout({ plan: 'yearly', rail: 'lightning' }, ctx('old')), 'subscription_renewing');
     assert.strictEqual((await a.h.createPremiumPortal({}, ctx('old'))).url, 'https://billing.stripe.test/p');
     assert.ok(bodyOf(a.calls[a.calls.length - 1]).indexOf('customer=cus_1') !== -1);
@@ -580,7 +630,7 @@ test('rate limit: 6 in-app checkouts per hour per account', async function () {
 test('7-day trial (only when trialsEnabled is switched on): no charge today, trial_period_days = 7, access now, trial used once', async function () {
     const a = setup({ config: { trialsEnabled: true, trialDays: 7 } });
     const out = await a.h.createPremiumCheckout({ plan: 'monthly', rail: 'card' }, ctx('new'));
-    const body = bodyOf(a.calls[0]);
+    const body = bodyOf(checkoutCalls(a)[0]);
     const trialEnd = T0 + 7 * 86400000;
     assert.ok(body.indexOf('subscription_data[trial_period_days]=7') !== -1);
     assert.ok(body.indexOf('subscription_data[trial_end]=') === -1);
@@ -607,7 +657,7 @@ test('Phil Nov 18: no trial by default; subscriptions are charged at purchase an
     const out = await a.h.createPremiumCheckout({ plan: 'yearly', rail: 'card' }, ctx('new'));
     assert.strictEqual(out.chargedNow, true);
     assert.strictEqual(out.deferredPerksStartAtMs, JAN3);
-    const body = bodyOf(a.calls[0]);
+    const body = bodyOf(checkoutCalls(a)[0]);
     assert.ok(body.indexOf('trial_period_days') === -1);
     assert.ok(body.indexOf('trial_end') === -1);
     assert.ok(body.indexOf("custom_text[submit][message]=You're charged today.") !== -1);
@@ -680,7 +730,7 @@ test('Embers and Citadel perks wait for Jan 3, 2027 12:00 AM ET; other perks sta
 test('Founders charged at purchase: seat sold now, lifetime active now, Embers from Jan 3', async function () {
     const a = setup({ config: { trialDays: 7, billingStartsAt: '2027-01-03T00:00:00-05:00' } });
     const out = await a.h.createPremiumCheckout({ plan: 'founders', rail: 'card' }, ctx('new'));
-    const body = bodyOf(a.calls[0]);
+    const body = bodyOf(checkoutCalls(a)[0]);
     assert.ok(body.indexOf('mode=payment') !== -1);
     assert.ok(body.indexOf('trial_end') === -1);
     assert.ok(body.indexOf("Founders' Lifetime is a one-time payment and never renews.") !== -1);
@@ -770,13 +820,13 @@ test('staging app hosts: dev.bitcoineducation.quest and bq-staging previews are 
     const c = ctx('old');
     c.rawRequest = { headers: { origin: 'https://premium-322.bq-staging.pages.dev' }, get: function (k) { return this.headers[k.toLowerCase()]; } };
     await a.h.createPremiumCheckout({ plan: 'monthly', rail: 'card' }, c);
-    assert.ok(bodyOf(a.calls[0]).indexOf('success_url=https://premium-322.bq-staging.pages.dev/?premium=success') !== -1);
-    assert.ok(bodyOf(a.calls[0]).indexOf('&plan=monthly') !== -1);
+    assert.ok(bodyOf(checkoutCalls(a)[0]).indexOf('success_url=https://premium-322.bq-staging.pages.dev/?premium=success') !== -1);
+    assert.ok(bodyOf(checkoutCalls(a)[0]).indexOf('&plan=monthly') !== -1);
     const evil = ctx('old');
     evil.rawRequest = { headers: { origin: 'https://evil.example' }, get: function (k) { return this.headers[k.toLowerCase()]; } };
     a.clock.now += 1;
     await a.h.createPremiumCheckout({ plan: 'yearly', rail: 'card' }, evil);
-    assert.ok(bodyOf(a.calls[1]).indexOf('success_url=https://dev.bitcoineducation.quest/?premium=success') !== -1);
+    assert.ok(bodyOf(checkoutCalls(a)[1]).indexOf('success_url=https://dev.bitcoineducation.quest/?premium=success') !== -1);
     ['https://dev.bitcoineducation.quest', 'https://bq-staging.pages.dev', 'https://abc123.bq-staging.pages.dev'].forEach(function (o) {
         const res = fakeRes();
         a.h.premiumPublicCheckout(req(null, { origin: o }, { method: 'OPTIONS' }), res);
@@ -865,8 +915,11 @@ test('public checkout: full price only, src carried, email locked, CORS + Turnst
     const res = await publicPost(a, { plan: 'yearly', rail: 'card', email: 'Old@Example.com', src: 'yt-teaser', turnstileToken: 'ok-token' });
     assert.strictEqual(res.code, 200, JSON.stringify(res.body));
     assert.strictEqual(res.body.amountCents, 5000); // an existing player's email still pays full price here
-    const body = bodyOf(a.calls[0]);
-    assert.ok(body.indexOf('customer_email=old@example.com') !== -1);
+    const body = bodyOf(checkoutCalls(a)[0]);
+    const customerCall = a.calls.find(function (c) { return c.url === 'https://api.stripe.com/v1/customers' && c.init.method === 'POST'; });
+    assert.ok(customerCall && bodyOf(customerCall).indexOf('email=old@example.com') !== -1, 'public email is locked on the customer');
+    assert.ok(new URLSearchParams(checkoutCalls(a)[0].init.body).get('customer') === 'cus_new_1');
+    assert.ok(body.indexOf('customer_email=') === -1);
     assert.ok(body.indexOf('metadata[src]=yt-teaser') !== -1);
     assert.ok(body.indexOf('success_url=https://preview1.bitcoin-quest.pages.dev/premium?premium=success') !== -1);
     assert.ok(body.indexOf('&plan=yearly') !== -1);
@@ -2458,9 +2511,19 @@ test('F2: an alert write failure never changes the founders_busy answer', async 
     await a.h.createPremiumCheckout({ plan: 'founders', rail: 'card' }, ctx('u1aaaa'));
     const orig = a.db.runTransaction;
     let n = 0;
-    a.db.runTransaction = function (fn) { n++; if (n === 2) return Promise.reject(new Error('boom')); return orig.call(a.db, fn); };
+    a.db.runTransaction = function (fn) {
+        return orig.call(a.db, function (tx) {
+            return fn(Object.assign({}, tx, {
+                get: function (r) {
+                    if (r.path.indexOf('admin_notifications/premium_founders_cap_') === 0) { n++; throw new Error('boom'); }
+                    return tx.get(r);
+                }
+            }));
+        });
+    };
     await rejects(a.h.createPremiumCheckout({ plan: 'founders', rail: 'card' }, ctx('u2aaaa')), 'founders_busy');
     a.db.runTransaction = orig;
+    assert.strictEqual(n, 1);
 });
 
 test('F2: unpaid Founders hold that lapses starts a 30-minute per-account cooldown', async function () {
@@ -2813,15 +2876,15 @@ test('N3: queue drains run at most once every 15 seconds across all callers', as
     seedLapsed(a, 4);
     await a.h.createPremiumCheckout({ plan: 'founders', rail: 'card' }, ipCtx('n7a', '198.51.100.141'));
     assert.strictEqual(expireCalls(a).length, 4);
-    // Refused and successful callers within 15 s do no Stripe work.
-    await rejects(a.h.createPremiumCheckout({ plan: 'founders', rail: 'card' }, ipCtx('n7a', '198.51.100.141')), 'hold_exists');
+    // Reused and successful callers within 15 s do not drain the expiry queue.
+    assert.strictEqual((await a.h.createPremiumCheckout({ plan: 'founders', rail: 'card' }, ipCtx('n7a', '198.51.100.141'))).reused, true);
     a.clock.now += 5000;
     await a.h.createPremiumCheckout({ plan: 'founders', rail: 'card' }, ipCtx('n7b', '198.51.100.142'));
     a.clock.now += 9000;
-    await rejects(a.h.createPremiumCheckout({ plan: 'founders', rail: 'card' }, ipCtx('n7b', '198.51.100.142')), 'hold_exists');
+    assert.strictEqual((await a.h.createPremiumCheckout({ plan: 'founders', rail: 'card' }, ipCtx('n7b', '198.51.100.142'))).reused, true);
     assert.strictEqual(expireCalls(a).length, 4);
     a.clock.now += 2000;
-    await rejects(a.h.createPremiumCheckout({ plan: 'founders', rail: 'card' }, ipCtx('n7b', '198.51.100.142')), 'hold_exists');
+    assert.strictEqual((await a.h.createPremiumCheckout({ plan: 'founders', rail: 'card' }, ipCtx('n7b', '198.51.100.142'))).reused, true);
     assert.strictEqual(expireCalls(a).length, 8);
     assert.ok(a.db.store.get('premium_counters/founders_expire').lastDrainMs === a.clock.now);
 });
@@ -2833,11 +2896,18 @@ test('N3: refused Founders checkouts count against the per-account hourly limit;
         try { await a.h.createPremiumCheckout({ plan: 'founders', rail: 'card' }, ipCtx('n8a', '198.51.100.151')); reasons.push('ok'); }
         catch (e) { reasons.push(e.details && e.details.reason || e.message); }
     }
-    assert.ok(reasons[0] === 'hold_exists', reasons[0]);
-    assert.ok(reasons.indexOf('rate_limited') > 0, 'refusals reach the hourly limit: ' + reasons.join(','));
+    // The same Founders card checkout is reopened without taking another seat.
+    assert.ok(reasons[0] === 'ok', reasons[0]);
+    assert.strictEqual(checkoutCalls(a).length, 1);
+    assert.strictEqual(Object.keys(a.db.store.get('premium_counters/founders').holds).length, 1);
+    assert.ok(reasons.indexOf('rate_limited') > 0, 'reused checkouts reach the hourly limit: ' + reasons.join(','));
     const firstLimited = reasons.indexOf('rate_limited');
-    reasons.slice(0, firstLimited).forEach(function (r) { assert.strictEqual(r, 'hold_exists'); });
+    reasons.slice(0, firstLimited).forEach(function (r) { assert.strictEqual(r, 'ok'); });
     reasons.slice(firstLimited).forEach(function (r) { assert.strictEqual(r, 'rate_limited'); });
+    // A different rail is still refused while the Founders hold exists.
+    a.clock.now += 60000;
+    a.db.store.delete('premium_rate/n8a');
+    await rejects(a.h.createPremiumCheckout({ plan: 'founders', rail: 'lightning' }, ipCtx('n8a', '198.51.100.151')), 'hold_exists');
     // A plain (non-Founders) refusal before the Founders checks is unchanged too.
     const b = setup();
     await rejects(b.h.createPremiumCheckout({ plan: 'monthly', rail: 'card', acceptNoRefunds: false }, ctx('n8b')), 'terms_required');

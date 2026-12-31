@@ -105,6 +105,18 @@ const SUB_GRACE_MS = 3 * 24 * 3600 * 1000;
 const CARD_SUB_PREPAID_WINDOW_MS = 3 * 24 * 3600 * 1000;
 const ORDERS_PER_HOUR = 6;
 const PUBLIC_ORDERS_PER_HOUR_PER_IP = 10;
+const LIVE_SUB_STATUSES = Object.freeze(['active', 'trialing', 'past_due', 'unpaid']);
+const CHECKOUT_WINDOW_MS = 10 * 60 * 1000;
+function sha(parts) { return crypto.createHash('sha256').update(JSON.stringify(parts)).digest('hex'); }
+function checkoutAccount(kind, value) { return (kind === 'uid' ? 'u_' : 'e_') + sha([kind, String(value)]).slice(0, 40); }
+// Backup idempotency key. The first session in a window uses account, plan and
+// window only. A later replacement (after the earlier session closed) adds the
+// earlier attempt, because Stripe rejects the same key with different parameters.
+function checkoutIdempotencyKey(account, plan, nowMs, generation) {
+    const parts = [account, plan, Math.floor(nowMs / CHECKOUT_WINDOW_MS)];
+    if (generation) parts.push(generation);
+    return 'bq-checkout-' + sha(parts);
+}
 const RETRYABLE_OUTCOMES = Object.freeze(['not_settled', 'not_paid_yet']);
 const EMBERS_PER_MONTH = 100; // monthly Embers for paid Premium (not trial or referral weeks)
 const EMBERS_CAP = 300; // unspent Embers roll over up to 3 months' worth
@@ -717,7 +729,264 @@ function createPremiumHandlers(deps) {
 
     // Shared order + provider session creation.
     // who: { uid|null, email|null, holdKey, rateKey, customerId|null }
+    // ---- Shared card checkout: one customer, existing subscriptions and open sessions.
+    const CHECKOUT_COL = 'premium_checkout_sessions';
+    const CARD_PLANS = ['monthly', 'yearly', 'founders'];
+    function coRef(id) { return ref(CHECKOUT_COL, id); }
+    async function coGet(id) { const s = await coRef(id).get(); return s.exists ? (s.data() || {}) : {}; }
+    function providerFail(e) {
+        if (e instanceof HttpsError) return e;
+        log('premium checkout provider error', { provider: 'stripe', err: String(e && e.message || e) });
+        return fail('unavailable', 'Checkout could not start. Try again in a minute.', 'provider_error');
+    }
+    function sleep(ms) { return new Promise(function (resolve) { setTimeout(resolve, deps.lockWaitMs != null ? deps.lockWaitMs : ms); }); }
+
+    // Transactional lease. Real time is used so a crashed request cannot hold it forever.
+    async function acquireLease(leaseRef, tries) {
+        const token = crypto.randomBytes(12).toString('hex');
+        for (let i = 0; i < tries; i++) {
+            const ok = await db.runTransaction(async function (tx) {
+                const s = await tx.get(leaseRef);
+                const d = s.exists ? (s.data() || {}) : {};
+                const t = Date.now();
+                if (d.lockToken && Number(d.lockUntilMs) > t) return false;
+                tx.set(leaseRef, Object.assign({}, d, { lockToken: token, lockUntilMs: t + 90000 }));
+                return true;
+            });
+            if (ok) return token;
+            if (i + 1 < tries) await sleep(100);
+        }
+        return null;
+    }
+    async function releaseLease(leaseRef, token) {
+        if (!token) return;
+        await db.runTransaction(async function (tx) {
+            const s = await tx.get(leaseRef);
+            if (s.exists && s.data().lockToken === token) tx.update(leaseRef, { lockToken: null, lockUntilMs: 0 });
+        });
+    }
+
+    // Called while holding the account's checkout lease.
+    async function ensureCustomer(who) {
+        const aRef = coRef(who.cardAccount);
+        const s = await aRef.get();
+        const d = s.exists ? (s.data() || {}) : {};
+        if (who.customerId) {
+            if (!d.customerId) await aRef.update({ customerId: who.customerId });
+            return who.customerId;
+        }
+        if (d.customerId) return d.customerId;
+        const c = await stripeRequest('POST', '/v1/customers', { email: who.email || undefined }, 'bq-customer-' + sha([mode(), who.cardAccount]));
+        if (!c || typeof c.id !== 'string' || !c.id) throw new Error('stripe_bad_response');
+        return db.runTransaction(async function (tx) {
+            const cur = await tx.get(aRef);
+            const data = cur.exists ? (cur.data() || {}) : {};
+            if (data.customerId) return data.customerId;
+            tx.update(aRef, { customerId: c.id });
+            return c.id;
+        });
+    }
+
+    async function liveCustomerSubscription(customerId) {
+        let after = null;
+        for (let page = 0; page < 20; page++) {
+            const p = '/v1/subscriptions?customer=' + encodeURIComponent(customerId) + '&status=all&limit=100' + (after ? '&starting_after=' + encodeURIComponent(after) : '');
+            const list = await stripeRequest('GET', p);
+            if (!list || !Array.isArray(list.data)) throw new Error('stripe_bad_response');
+            const live = list.data.find(function (s) { return s && LIVE_SUB_STATUSES.indexOf(s.status) !== -1; });
+            if (live) return { customerId: customerId, subscription: live };
+            if (!list.has_more || !list.data.length) return null;
+            after = list.data[list.data.length - 1].id;
+        }
+        throw new Error('stripe_too_many_subscriptions');
+    }
+
+    async function existingSubscriptionResponse(q, who, cfg, live) {
+        const message = "You already have a Premium subscription. Manage it in the billing portal.";
+        if (!who.uid) {
+            // The public page has not verified that the visitor owns this email.
+            // Never hand an anonymous visitor a billing portal session.
+            return { portal: true, signInRequired: true, url: null, plan: q.plan, message: 'This email already has a Premium subscription. Sign in to Bitcoin Quest and open Manage subscription.' };
+        }
+        if (!cfg.stripePortalConfigId) {
+            return { portal: true, url: null, plan: q.plan, message: message + ' Billing management opens soon.' };
+        }
+        let s;
+        try {
+            s = await stripeRequest('POST', '/v1/billing_portal/sessions', { customer: live.customerId, configuration: cfg.stripePortalConfigId, return_url: (who.returnBase || siteUrl()) + '/?premium=portal' });
+        } catch (e) {
+            if (e instanceof HttpsError) throw e;
+            throw fail('unavailable', 'Billing could not open. Try again in a minute.', 'provider_error');
+        }
+        if (!s || typeof s.url !== 'string') throw fail('unavailable', 'Billing could not open.', 'provider_error');
+        return { portal: true, url: s.url, plan: q.plan, message: message };
+    }
+
+    // Reused checkouts still count toward the existing checkout rate limits.
+    async function countReusedCheckout(who, cfg, nowMs, channel) {
+        const rateRef = ref(COL.rate, who.rateKey);
+        const globalRef = channel === 'public' ? ref(COL.rate, GLOBAL_PUBLIC_RATE_ID) : null;
+        const limit = who.uid ? ORDERS_PER_HOUR : PUBLIC_ORDERS_PER_HOUR_PER_IP;
+        await db.runTransaction(async function (tx) {
+            const rs = await tx.get(rateRef);
+            const gs = globalRef ? await tx.get(globalRef) : null;
+            const r = rs.exists ? rs.data() : {};
+            const inW = nowMs - (Number(r.windowStartMs) || 0) < 3600000;
+            const count = inW ? (Number(r.count) || 0) : 0;
+            if (count >= limit) throw fail('resource-exhausted', 'Too many checkout attempts. Try again in an hour.', 'rate_limited');
+            if (globalRef) {
+                const g = gs.exists ? gs.data() : {};
+                const gin = nowMs - (Number(g.windowStartMs) || 0) < 3600000;
+                const gc = gin ? (Number(g.count) || 0) : 0;
+                if (gc >= cfg.publicOrdersPerHour) throw fail('resource-exhausted', 'Checkout is busy. Try again in a minute.', 'rate_limited_global');
+                const gws = gin ? Number(g.windowStartMs) || 0 : nowMs;
+                tx.set(globalRef, { windowStartMs: gws, count: gc + 1, expireAt: new Date(gws + 2 * 3600000) });
+            }
+            const ws = inW ? Number(r.windowStartMs) || 0 : nowMs;
+            tx.set(rateRef, { windowStartMs: ws, count: count + 1, expireAt: new Date(ws + 2 * 3600000) });
+        });
+    }
+
+    async function stripeSession(id) {
+        try {
+            return await stripeRequest('GET', '/v1/checkout/sessions/' + encodeURIComponent(id));
+        } catch (e) {
+            if (String(e && e.message) === 'stripe_404_resource_missing') return null;
+            throw e;
+        }
+    }
+
     async function startOrder(q, who, cfg, nowMs, src, channel) {
+        if (q.rail !== 'card') return createOrder(q, who, cfg, nowMs, src, channel);
+        const account = who.uid ? checkoutAccount('uid', who.uid) : checkoutAccount('email', who.emailKey);
+        const aRef = coRef(account);
+        const token = await acquireLease(aRef, 100);
+        if (!token) throw fail('unavailable', 'Checkout is already opening. Try again in a moment.', 'checkout_busy');
+        try {
+            stripeKey();
+            const accountData = await coGet(account);
+            const customers = [];
+            function addCustomer(c) { if (typeof c === 'string' && c && customers.indexOf(c) === -1) customers.push(c); }
+
+            // Legacy entitlement customer first, then the customer made for checkout.
+            addCustomer(who.customerId);
+            addCustomer(accountData.customerId);
+
+            // Link the in-app account (verified email only) with the public page
+            // for the same email, so both see the same subscriptions.
+            const relatedCustomers = [];
+            function addRelated(c) { if (typeof c === 'string' && c && customers.concat(relatedCustomers).indexOf(c) === -1) relatedCustomers.push(c); }
+            let publicCustomer = null;
+            if (who.emailKey) {
+                if (who.uid) {
+                    const linkRef = coRef('link_' + who.emailKey);
+                    const link = await linkRef.get();
+                    if (!link.exists || link.data().account !== account) await linkRef.set({ account: account, uid: who.uid, updatedAtMs: nowMs });
+                    const pub = await coGet(checkoutAccount('email', who.emailKey));
+                    addRelated(pub.customerId);
+                    const held = await ref(COL.emailEntitlements, who.emailKey).get();
+                    if (held.exists) {
+                        const h = held.data();
+                        if (!h.claimedByUid || h.claimedByUid === who.uid) addRelated(h.stripeCustomerId);
+                        if (q.lifetime && h.founders === true && !h.claimedByUid) throw fail('failed-precondition', "You already have Founders' Lifetime.", 'already_lifetime');
+                    }
+                } else {
+                    const held = await ref(COL.emailEntitlements, who.emailKey).get();
+                    if (held.exists) {
+                        const h = held.data();
+                        addCustomer(h.stripeCustomerId);
+                        publicCustomer = h.stripeCustomerId || null;
+                        if (h.claimedByUid) {
+                            const claimed = await ref(COL.entitlements, h.claimedByUid).get();
+                            if (claimed.exists) {
+                                addRelated(claimed.data().stripeCustomerId);
+                                if (claimed.data().founders === true) throw fail('failed-precondition', "This email already has Founders' Lifetime.", 'already_lifetime');
+                            }
+                            addRelated((await coGet(checkoutAccount('uid', h.claimedByUid))).customerId);
+                        }
+                    }
+                    const link = await coGet('link_' + who.emailKey);
+                    if (link.account) {
+                        addRelated((await coGet(link.account)).customerId);
+                        if (link.uid) {
+                            const le = await ref(COL.entitlements, link.uid).get();
+                            if (le.exists) {
+                                addRelated(le.data().stripeCustomerId);
+                                if (le.data().founders === true) throw fail('failed-precondition', "This email already has Founders' Lifetime.", 'already_lifetime');
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (q.cardMode === 'subscription') {
+                let live = null;
+                try {
+                    for (const c of customers.concat(relatedCustomers)) {
+                        live = await liveCustomerSubscription(c);
+                        if (live) break;
+                    }
+                } catch (e) { throw providerFail(e); }
+                if (live) return await existingSubscriptionResponse(q, who, cfg, live);
+                if (who.storedSubLive) {
+                    // Firestore still says renewing. Trust Stripe only when it was checked.
+                    if (!customers.concat(relatedCustomers).length) throw fail('failed-precondition', 'You already have a subscription. Use Manage subscription to change it.', 'already_subscribed');
+                }
+            }
+
+            const planId = account + '_' + q.plan;
+            const saved = await coGet(planId);
+            const curWindow = Math.floor(nowMs / CHECKOUT_WINDOW_MS);
+            let generation = saved.idempotencyWindow === curWindow ? (saved.attemptOrderId || saved.orderId || null) : null;
+
+            // Check this plan and the other renewing plan for a completed payment
+            // whose webhook has not arrived yet.
+            try {
+                for (const plan of CARD_PLANS) {
+                    if (plan !== q.plan && !(q.cardMode === 'subscription' && (plan === 'monthly' || plan === 'yearly'))) continue;
+                    const entry = plan === q.plan ? saved : await coGet(account + '_' + plan);
+                    if (!entry.sessionId) continue;
+                    const os = await ref(COL.orders, entry.orderId).get();
+                    const o = os.exists ? os.data() : null;
+                    if (!o) continue;
+                    if (o.status !== 'pending') continue;
+                    const s = await stripeSession(entry.sessionId);
+                    if (!s) continue;
+                    if (s.status === 'complete') {
+                        throw fail('failed-precondition', 'Your previous payment is being confirmed. Please wait a moment and do not pay again.', 'payment_confirming');
+                    }
+                    const open = s.status === 'open' && typeof s.url === 'string' &&
+                        Number(s.expires_at ? s.expires_at * 1000 : entry.expiresAtMs) > nowMs;
+                    if (!open) continue;
+                    const foundersHoldLive = !q.lifetime || Number(o.holdExpMs) > nowMs;
+                    const wantTrial = q.cardMode === 'subscription' && cfg.trialsEnabled === true && cfg.trialDays > 0 && who.trialEligible ? cfg.trialDays : 0;
+                    const samePrice = o.unitCents === q.unitCents && o.amountCents === q.amountCents && (Number(o.trialDays) || 0) === wantTrial;
+                    // A lapsed Founders hold keeps the existing refusal and cooldown rules.
+                    if (plan === q.plan && !foundersHoldLive) continue;
+                    if (plan === q.plan && foundersHoldLive && samePrice) {
+                        try { await countReusedCheckout(who, cfg, nowMs, channel); }
+                        finally { if (q.lifetime) await drainExpireQueue(nowMs, []); }
+                        return Object.assign({}, entry.response, { reused: true });
+                    }
+                    // Different plan, changed price or lapsed Founders hold: close the
+                    // old session before opening another payable one.
+                    await stripeRequest('POST', '/v1/checkout/sessions/' + encodeURIComponent(entry.sessionId) + '/expire', {}, 'bq-replace-' + entry.sessionId);
+                    await releaseOrder(entry.orderId, 'replaced', nowMs);
+                }
+            } catch (e) { throw providerFail(e); }
+
+            const cw = Object.assign({}, who, {
+                cardAccount: account,
+                customerId: who.customerId || accountData.customerId || publicCustomer || null,
+            });
+            cw.checkoutIdempotencyKey = checkoutIdempotencyKey(account, q.plan, nowMs, generation);
+            return await createOrder(q, cw, cfg, nowMs, src, channel);
+        } finally {
+            await releaseLease(aRef, token);
+        }
+    }
+
+    async function createOrder(q, who, cfg, nowMs, src, channel) {
         if (q.rail === 'lightning' && !bitcoinOpen(cfg)) throw fail('failed-precondition', 'Bitcoin checkout opens soon.', 'lightning_closed');
         const orderId = newId();
         const provider = q.rail === 'card' ? 'stripe' : 'btcpay';
@@ -896,6 +1165,7 @@ function createPremiumHandlers(deps) {
         if (q.lifetime) await drainExpireQueue(nowMs, []);
 
         let url = null;
+        let checkoutSession = null;
         try {
             const base = who.returnBase || siteUrl();
             const back = channel === 'public' ? base + '/premium' : base + '/';
@@ -938,12 +1208,16 @@ function createPremiumHandlers(deps) {
                 } else { params.payment_intent_data = { metadata: metadata }; params.customer_creation = 'always'; }
                 const note = checkoutNote(q, perksStartMs, trialEndMs, q.lifetime ? Math.round(holdMs / 60000) : 0);
                 if (note) params.custom_text = { submit: { message: note } };
-                if (who.customerId) params.customer = who.customerId;
-                else if (who.email) params.customer_email = who.email;
-                const s = await stripeRequest('POST', '/v1/checkout/sessions', params, 'bq-checkout-' + orderId);
+                const customerForCheckout = await ensureCustomer(who);
+                if (customerForCheckout) params.customer = customerForCheckout;
+                const savedRef = coRef(who.cardAccount + '_' + q.plan);
+                // Remember the attempt so a retry after a failure uses a fresh key.
+                await savedRef.set({ attemptOrderId: orderId, plan: q.plan, idempotencyWindow: Math.floor(nowMs / CHECKOUT_WINDOW_MS), updatedAtMs: nowMs });
+                const s = await stripeRequest('POST', '/v1/checkout/sessions', params, who.checkoutIdempotencyKey);
                 if (!s || typeof s.id !== 'string' || typeof s.url !== 'string') throw new Error('stripe_bad_response');
                 url = s.url;
                 await orderRef.update({ providerSessionId: s.id });
+                checkoutSession = { id: s.id, expiresAtMs: (Number(s.expires_at) || params.expires_at) * 1000 };
             } else {
                 const inv = await btcpayRequest('POST', '/invoices', {
                     amount: pricing.centsToUsdString(q.amountCents),
@@ -966,7 +1240,7 @@ function createPremiumHandlers(deps) {
             if (e instanceof HttpsError) throw e;
             throw fail('unavailable', 'Checkout could not start. Try again in a minute.', 'provider_error');
         }
-        return {
+        const result = {
             orderId: orderId,
             url: url,
             provider: provider,
@@ -982,6 +1256,19 @@ function createPremiumHandlers(deps) {
             rail: q.rail,
             months: q.months,
         };
+        if (checkoutSession) {
+            await coRef(who.cardAccount + '_' + q.plan).set({
+                sessionId: checkoutSession.id,
+                orderId: orderId,
+                attemptOrderId: orderId,
+                plan: q.plan,
+                expiresAtMs: checkoutSession.expiresAtMs,
+                response: result,
+                updatedAtMs: nowMs,
+                idempotencyWindow: Math.floor(nowMs / CHECKOUT_WINDOW_MS),
+            });
+        }
+        return result;
     }
 
     // ---- In-app checkout (signed in). The only path that can apply the 5%.
@@ -1032,7 +1319,7 @@ function createPremiumHandlers(deps) {
         const st = summarize(ent, nowMs);
         if (st.founders) throw fail('failed-precondition', "You already have Founders' Lifetime.", 'already_lifetime');
         const subLive = ent.autoRenew === true && Number(ent.subscriptionUntilMs) > nowMs;
-        if (q.cardMode === 'subscription' && subLive) throw fail('failed-precondition', 'You already have a subscription. Use Manage subscription to change it.', 'already_subscribed');
+        // A live card subscription is checked against Stripe in startOrder, which returns the billing portal.
         if (q.rail === 'lightning' && subLive) throw fail('failed-precondition', 'Turn off card renewal in Manage subscription before prepaying with Lightning.', 'subscription_renewing');
         if (q.cardMode === 'subscription' && Number(ent.prepaidUntilMs) - nowMs > CARD_SUB_PREPAID_WINDOW_MS) {
             throw fail('failed-precondition', 'Your prepaid time is still running. You can start a card plan in its last 3 days.', 'prepaid_active');
@@ -1049,7 +1336,7 @@ function createPremiumHandlers(deps) {
         // (live, staging or a staging preview); otherwise the default site.
         const rq = context && context.rawRequest;
         const origin = rq ? ((rq.get ? rq.get('origin') : (rq.headers && rq.headers.origin)) || '') : '';
-        return startOrder(q, { uid: uid, email: email, emailKey: ek, trialEmailKey: tek, ipHash: ipHash, holdKey: uid, rateKey: uid, returnBase: allowedOrigin(origin) ? origin : null, customerId: ent.stripeCustomerId || null, trialEligible: !ent.trialUsed && !ent.stripeSubscriptionId && !ent.founders && !emailTrialUsed }, cfg, nowMs, cleanSrc(d.src), 'app');
+        return startOrder(q, { uid: uid, email: email, emailKey: ek, trialEmailKey: tek, ipHash: ipHash, holdKey: uid, rateKey: uid, returnBase: allowedOrigin(origin) ? origin : null, customerId: ent.stripeCustomerId || null, storedSubLive: subLive, trialEligible: !ent.trialUsed && !ent.stripeSubscriptionId && !ent.founders && !emailTrialUsed }, cfg, nowMs, cleanSrc(d.src), 'app');
     }
 
     // Turnstile siteverify result must be a success, for the premium_checkout
@@ -1131,6 +1418,10 @@ function createPremiumHandlers(deps) {
             // site, staging, or a Pages preview). corsOk already checked it.
             const origin = (req.get ? req.get('origin') : req.headers.origin) || '';
             const out = await publicCheckout(body, clientIp(req), origin);
+            if (out.portal) {
+                res.status(200).json({ ok: true, portal: true, signInRequired: true, url: null, plan: out.plan, message: out.message });
+                return;
+            }
             res.status(200).json({ ok: true, url: out.url, amountCents: out.amountCents, plan: out.plan });
         } catch (e) {
             if (e instanceof HttpsError) {
@@ -1397,7 +1688,7 @@ function createPremiumHandlers(deps) {
             const ent = entSnap && entSnap.exists ? Object.assign({}, entSnap.data()) : {};
             // Email-held entitlements keep only the hashed key, never the plain email.
             if (entRef && !uid && order) { delete ent.email; ent.emailKey = order.emailKey; }
-            const out = await fn(tx, {
+            const ctxR = {
                 nowMs: nowMs,
                 orderRef: orderRef,
                 order: order,
@@ -1407,7 +1698,9 @@ function createPremiumHandlers(deps) {
                 userExists: !!(userSnap && userSnap.exists),
                 userFlair: userSnap && userSnap.exists ? ((userSnap.data() || {}).premiumFlair || null) : null,
                 counter: cSnap && cSnap.exists ? cSnap.data() : { sold: 0, holds: {} },
-            });
+            };
+            const out = await fn(tx, ctxR);
+            if (out === 'granted' && ctxR.grantLock) tx.set(ctxR.grantLock, { updatedAtMs: nowMs });
             // Not-final outcomes leave no marker, so a retry is processed again.
             if (RETRYABLE_OUTCOMES.indexOf(out) === -1) {
                 tx.create(eventRef, { at: nowMs, orderId: orderId || null, outcome: out });
@@ -1420,6 +1713,24 @@ function createPremiumHandlers(deps) {
     // expired and the cap is full, the order goes to manual refund review.
     function grantFounders(tx, r, orderId, providerRef, extraPatch) {
         const c = r.counter;
+        if (r.ent && r.ent.founders === true) {
+            // The account already has a paid seat. Keep it and leave the seat count alone.
+            const own = Object.assign({}, c.holds || {});
+            if (own[orderId]) {
+                delete own[orderId];
+                tx.set(ref(COL.counters, 'founders'), Object.assign({}, c, { holds: own, updatedAtMs: r.nowMs }));
+            }
+            tx.update(r.orderRef, Object.assign({ status: 'review', reviewReason: 'founders_already_owned', paidAtMs: r.nowMs, providerRef: providerRef }, extraPatch || {}));
+            review(tx, 'founders_already_owned', {
+                orderId: orderId, uid: r.uid, providerRef: providerRef, amountCents: r.order.amountCents,
+                existingOrderId: r.ent.foundersOrderId || null,
+            }, r.nowMs, 'duplicate_founders_' + orderId);
+            tx.set(ref('admin_notifications', 'duplicate_founders_' + orderId), {
+                type: 'premium_review', text: 'Another Founders payment needs manual review (order ' + orderId + ').',
+                read: false, createdAt: new Date(r.nowMs),
+            });
+            return 'review';
+        }
         const holds = Object.assign({}, c.holds || {});
         // Only a live hold reserves a seat: a payment after the hold lapsed
         // gets a seat only if one is still free (Founders' card holds are
@@ -1826,6 +2137,216 @@ function createPremiumHandlers(deps) {
         });
     }
 
+    // ---- Second live subscription for the same account
+    function objId(v) {
+        if (typeof v === 'string' && v) return v;
+        if (v && typeof v === 'object' && typeof v.id === 'string' && v.id) return v.id;
+        return null;
+    }
+    function dupReviewId(subId) { return 'duplicate_sub_' + sha([String(subId)]).slice(0, 40); }
+    function refundMarker(id) { return ref(COL.events, 'duprefund_' + sha([String(id)]).slice(0, 40)); }
+
+    // Reads only. Returns the subscription to keep when the incoming one is a duplicate.
+    async function existingLiveOther(tx, r, subId) {
+        if (!subId) return null;
+        const candidates = [];
+        if (r.ent.stripeSubscriptionId && r.ent.stripeSubscriptionId !== subId) candidates.push(r.ent.stripeSubscriptionId);
+
+        // Same verified email across the in-app and public checkout.
+        const o = r.order;
+        if (o && o.emailKey) {
+            let otherRef = null;
+            if (r.uid) {
+                const es = await tx.get(ref(COL.emailEntitlements, o.emailKey));
+                if (es.exists && !es.data().claimedByUid) candidates.push(es.data().stripeSubscriptionId || null);
+            } else {
+                const link = await tx.get(coRef('link_' + o.emailKey));
+                if (link.exists && link.data().uid) otherRef = ref(COL.entitlements, link.data().uid);
+                if (otherRef) {
+                    const os = await tx.get(otherRef);
+                    if (os.exists) candidates.push(os.data().stripeSubscriptionId || null);
+                }
+            }
+        }
+        for (const kept of candidates) {
+            if (!kept || kept === subId) continue;
+            const cached = r.subStates && r.subStates[kept];
+            let status = cached || null;
+            if (!status) {
+                const s = await stripeRequest('GET', '/v1/subscriptions/' + encodeURIComponent(kept));
+                if (!s || typeof s.status !== 'string') throw new Error('stripe_bad_response');
+                status = s.status;
+            }
+            if (LIVE_SUB_STATUSES.indexOf(status) !== -1) return kept;
+        }
+        return null;
+    }
+
+    // Serialize grants for the same email across both checkout channels.
+    async function crossChannelLock(tx, r) {
+        const o = r.order;
+        if (!o || !o.emailKey) return null;
+        const l = coRef('grant_' + o.emailKey);
+        await tx.get(l);
+        return l;
+    }
+
+    function markDuplicateSubscription(tx, r, orderId, subId, kept, invoiceId, customerId) {
+        const rid = dupReviewId(subId);
+        const t = r.nowMs;
+        review(tx, 'duplicate_subscription', {
+            orderId: orderId, uid: r.uid || (r.order && r.order.uid) || null,
+            subscriptionId: subId, keptSubscriptionId: kept,
+            customerId: customerId || null, invoiceId: invoiceId || null,
+            subscription_canceled: false, refunded: false, done: false,
+        }, t, rid);
+        tx.update(r.orderRef, {
+            status: 'review', reviewReason: 'duplicate_subscription',
+            stripeSubscriptionId: subId, duplicateReviewId: rid,
+        });
+        tx.set(ref('admin_notifications', rid), {
+            type: 'premium_review',
+            text: 'Another Premium subscription was found for the same account; cancel and refund requested (order ' + orderId + ').',
+            read: false, createdAt: new Date(t),
+        });
+        r.duplicateReviewId = rid;
+        return 'review';
+    }
+
+    // Check before any writes. The coordination write is delayed until the caller
+    // knows it will grant; Firestore still detects changes to documents read here.
+    async function checkDuplicateSubscription(tx, r, subId) {
+        const lock = await crossChannelLock(tx, r);
+        const kept = await existingLiveOther(tx, r, subId);
+        return { kept: kept, lock: lock };
+    }
+
+    function invoiceSubscription(inv) {
+        if (!inv) return null;
+        return objId(inv.subscription) || objId(inv.parent && inv.parent.subscription_details && inv.parent.subscription_details.subscription);
+    }
+
+    async function invoicePayment(inv) {
+        let pi = objId(inv.payment_intent);
+        let charge = objId(inv.charge);
+        if (!pi && inv.payments && Array.isArray(inv.payments.data)) {
+            for (const p of inv.payments.data) {
+                if (p && p.payment && objId(p.payment.payment_intent)) { pi = objId(p.payment.payment_intent); break; }
+                if (p && p.payment && objId(p.payment.charge)) charge = objId(p.payment.charge);
+            }
+        }
+        if (!pi && !charge) {
+            const list = await stripeRequest('GET', '/v1/invoice_payments?limit=100&invoice=' + encodeURIComponent(inv.id));
+            const data = list && Array.isArray(list.data) ? list.data : [];
+            for (const p of data) {
+                if (!p || (p.status && p.status !== 'paid') || !p.payment) continue;
+                if (objId(p.payment.payment_intent)) { pi = objId(p.payment.payment_intent); break; }
+                if (objId(p.payment.charge)) charge = objId(p.payment.charge);
+            }
+        }
+        return { pi: pi, charge: charge };
+    }
+
+    async function finishDuplicateSubscription(orderId) {
+        if (!orderId) return null;
+        const os = await ref(COL.orders, orderId).get();
+        if (!os.exists) return null;
+        const o = os.data();
+        if (o.reviewReason !== 'duplicate_subscription' || !o.duplicateReviewId) return null;
+        const ids = [o.duplicateReviewId].concat(Array.isArray(o.additionalDuplicateReviews) ? o.additionalDuplicateReviews : []);
+        for (const rid of ids) {
+            const rr = ref(COL.review, rid);
+            const initial = await rr.get();
+            if (!initial.exists) return { status: 500, outcome: 'duplicate_review_missing' };
+            if (initial.data().done === true) continue;
+            const token = await acquireLease(rr, 1);
+            if (!token) {
+                const again = await rr.get();
+                if (again.exists && again.data().done === true) continue;
+                return { status: 500, outcome: 'duplicate_subscription_processing' };
+            }
+            try {
+                const d = (await rr.get()).data();
+                if (d.done === true) continue;
+                const subId = d.subscriptionId;
+                if (!subId || subId === d.keptSubscriptionId) throw new Error('duplicate_subscription_invalid');
+
+                // Never cancel the subscription currently held by the owner.
+                const owners = [];
+                if (d.uid) owners.push(ref(COL.entitlements, d.uid));
+                if (o.emailKey) owners.push(ref(COL.emailEntitlements, o.emailKey));
+                for (const er of owners) {
+                    const es = await er.get();
+                    if (es.exists && es.data().stripeSubscriptionId === subId) throw new Error('duplicate_subscription_is_current');
+                }
+
+                const subPath = '/v1/subscriptions/' + encodeURIComponent(subId);
+                let sub = await stripeRequest('GET', subPath + '?expand[]=latest_invoice');
+                if (!sub || sub.id !== subId) throw new Error('stripe_bad_response');
+                if (d.subscription_canceled !== true) {
+                    if (sub.status !== 'canceled' && sub.status !== 'incomplete_expired') {
+                        sub = await stripeRequest('DELETE', subPath, { invoice_now: false, prorate: false });
+                        if (!sub || (sub.status !== 'canceled' && sub.status !== 'incomplete_expired')) throw new Error('stripe_cancel_failed');
+                    }
+                    await rr.update({ subscription_canceled: true });
+                }
+
+                if (d.refunded !== true) {
+                    let inv = null;
+                    const wanted = d.invoiceId || objId(sub.latest_invoice);
+                    if (wanted) inv = await stripeRequest('GET', '/v1/invoices/' + encodeURIComponent(wanted));
+                    if (inv && invoiceSubscription(inv) && invoiceSubscription(inv) !== subId) throw new Error('duplicate_invoice_mismatch');
+                    if (!d.additional && (!inv || inv.status !== 'paid' || !(Number(inv.amount_paid) > 0))) {
+                        const list = await stripeRequest('GET', '/v1/invoices?subscription=' + encodeURIComponent(subId) + '&status=paid&limit=10');
+                        const paid = (list && Array.isArray(list.data) ? list.data : []).find(function (x) { return x && Number(x.amount_paid) > 0; });
+                        if (paid) inv = paid;
+                    }
+                    if (inv && invoiceSubscription(inv) && invoiceSubscription(inv) !== subId) throw new Error('duplicate_invoice_mismatch');
+
+                    if (!inv || inv.status !== 'paid' || !(Number(inv.amount_paid) > 0)) {
+                        // A trial's opening invoice is $0. Anything else needs a person.
+                        if (o.trialEndMs || (inv && inv.status === 'paid' && Number(inv.amount_paid) === 0)) {
+                            await rr.update({ refunded: false, refundNotNeeded: true });
+                        } else {
+                            throw new Error('duplicate_invoice_not_paid');
+                        }
+                    } else {
+                        const pay = await invoicePayment(inv);
+                        if (!pay.pi && !pay.charge) throw new Error('duplicate_payment_missing');
+                        const marker = { orderId: orderId, reviewId: rid, duplicateRefund: true, at: now() };
+                        if (pay.pi) await refundMarker(pay.pi).set(marker);
+                        if (pay.charge) await refundMarker(pay.charge).set(marker);
+                        await rr.update({ invoiceId: inv.id, paymentIntent: pay.pi || null, chargeId: pay.charge || null });
+
+                        const filter = pay.pi ? 'payment_intent=' + encodeURIComponent(pay.pi) : 'charge=' + encodeURIComponent(pay.charge);
+                        const prior = await stripeRequest('GET', '/v1/refunds?limit=100&' + filter);
+                        const existing = (prior && Array.isArray(prior.data) ? prior.data : []).find(function (x) {
+                            return x && x.metadata && x.metadata.bqReviewId === rid && x.status !== 'failed' && x.status !== 'canceled';
+                        });
+                        let refund = existing;
+                        if (!refund) {
+                            const params = pay.pi ? { payment_intent: pay.pi } : { charge: pay.charge };
+                            params.amount = Number(inv.amount_paid);
+                            params.reason = 'duplicate';
+                            params.metadata = { orderId: orderId, bqReviewId: rid, bqReason: 'duplicate_subscription' };
+                            refund = await stripeRequest('POST', '/v1/refunds', params, 'bq-dup-refund-' + rid);
+                        }
+                        if (!refund || typeof refund.id !== 'string' || refund.status === 'failed' || refund.status === 'canceled') throw new Error('stripe_refund_failed');
+                        await rr.update({ refunded: true, refundId: refund.id, refundedCents: Number(inv.amount_paid) });
+                    }
+                }
+                await rr.update({ done: true, completedAtMs: now() });
+                log('premium duplicate subscription closed', { orderId: orderId, reviewId: rid });
+            } catch (e) {
+                log('premium duplicate subscription retry', { orderId: orderId, reviewId: rid, err: String(e && e.message || e) });
+                return { status: 500, outcome: 'duplicate_subscription_failed' };
+            } finally {
+                await releaseLease(rr, token);
+            }
+        }
+        return null;
+    }
+
     // ---- Stripe webhook
     async function handleStripeEvent(event) {
         if (!event || typeof event.id !== 'string' || typeof event.type !== 'string') return { status: 400, outcome: 'bad_event' };
@@ -1868,6 +2389,12 @@ function createPremiumHandlers(deps) {
                 }
                 const subId = stripeSubId(obj) || o.stripeSubscriptionId || null;
                 const customerId = typeof obj.customer === 'string' ? obj.customer : (o.stripeCustomerId || null);
+                if (o.reviewReason === 'duplicate_subscription') return 'review';
+                if (o.cardMode === 'subscription' && o.status !== 'paid' && o.status !== 'review') {
+                    const dup = await checkDuplicateSubscription(tx, r, subId);
+                    r.grantLock = dup.lock;
+                    if (dup.kept) return markDuplicateSubscription(tx, r, orderId, subId, dup.kept, objId(obj.invoice), customerId);
+                }
                 // already_paid must never skip the trial gate.
                 const gate = await applyTrialGate(tx, r, {
                     orderId: orderId,
@@ -1920,13 +2447,14 @@ function createPremiumHandlers(deps) {
                     if (customerId && !r.ent.stripeCustomerId) r.ent.stripeCustomerId = customerId;
                     return grantFounders(tx, r, orderId, obj.id, customerId && !o.stripeCustomerId ? { stripeCustomerId: customerId } : null);
                 }
-                return grantSubscriptionFromOrder(tx, r, {
+                const granted = grantSubscriptionFromOrder(tx, r, {
                     orderId: orderId,
                     fpHash: gate.fpHash || fpHash,
                     customerId: customerId,
                     subId: subId,
                     providerRef: obj.id,
                 }, Number(o.trialInvoicePeriodEnd) || 0);
+                return granted;
             });
             // Cancel outside the transaction. Also runs on a webhook retry
             // (once() returns 'duplicate') if the first cancel attempt failed.
@@ -1942,6 +2470,8 @@ function createPremiumHandlers(deps) {
                 const canceled = await cancelTrialReuse(trialReuseSubId, orderId, trialReuseReviewId);
                 if (canceled.status === 500) return { status: 500, outcome: 'subscription_cancel_failed' };
             }
+            const duplicateFailure = await finishDuplicateSubscription(orderId);
+            if (duplicateFailure) return duplicateFailure;
             return { status: 200, outcome: outcome };
         }
 
@@ -1973,10 +2503,40 @@ function createPremiumHandlers(deps) {
             }
             let trialReuseReviewId = null;
             let trialReuseSubId = null;
+            let duplicateInvoiceDeferred = false;
             const outcome = await once(key, orderId || null, async function (tx, r) {
+                duplicateInvoiceDeferred = false;
                 const o = r.order;
                 if (!o || o.provider !== 'stripe' || o.cardMode !== 'subscription' || !subId || !r.entRef) {
                     review(tx, 'stripe_invoice_unknown_order', { orderId: orderId || null, invoiceId: obj.id || null, eventId: event.id }, r.nowMs);
+                    return 'review';
+                }
+                if (o.reviewReason === 'duplicate_subscription') {
+                    // A further paid invoice for a subscription that was already closed
+                    // gets its own refund row. The same invoice never refunds twice.
+                    const invSub = objId(subId);
+                    if (invSub === o.stripeSubscriptionId && Number(obj.amount_paid) > 0 && obj.id && o.duplicateReviewId) {
+                        const base = await tx.get(ref(COL.review, o.duplicateReviewId));
+                        const b = base.exists ? base.data() : {};
+                        const extraId = 'duplicate_inv_' + sha([invSub, String(obj.id)]).slice(0, 40);
+                        const extras = Array.isArray(o.additionalDuplicateReviews) ? o.additionalDuplicateReviews : [];
+                        const extra = await tx.get(ref(COL.review, extraId));
+                        const refundedInvoices = Array.isArray(b.refundedInvoiceIds) ? b.refundedInvoiceIds : [];
+                        if (!extra.exists && b.invoiceId !== obj.id && refundedInvoices.indexOf(obj.id) === -1 && b.done === true) {
+                            review(tx, 'duplicate_subscription', {
+                                orderId: orderId, uid: r.uid || o.uid || null,
+                                subscriptionId: invSub, keptSubscriptionId: b.keptSubscriptionId || null,
+                                customerId: b.customerId || null, invoiceId: obj.id, additional: true,
+                                subscription_canceled: b.subscription_canceled === true, refunded: false, done: false,
+                            }, r.nowMs, extraId);
+                            tx.update(r.orderRef, { additionalDuplicateReviews: extras.concat([extraId]) });
+                        } else if (!extra.exists && b.done !== true && b.invoiceId !== obj.id) {
+                            // The first attempt has not finished. Retry this event later so
+                            // both invoices are accounted for.
+                            duplicateInvoiceDeferred = true;
+                            return 'not_paid_yet';
+                        }
+                    }
                     return 'review';
                 }
                 // Orders held for review (e.g. trial reuse) get no time until a human clears them.
@@ -2024,6 +2584,9 @@ function createPremiumHandlers(deps) {
                     return 'review';
                 }
                 const customerId = typeof obj.customer === 'string' ? obj.customer : (o.stripeCustomerId || null);
+                const dup = await checkDuplicateSubscription(tx, r, objId(subId));
+                if (dup.kept) return markDuplicateSubscription(tx, r, orderId, objId(subId), dup.kept, obj.id || null, customerId);
+                r.grantLock = dup.lock;
                 // N-4: a full refund or dispute stamped on the order before this
                 // invoice grants (or renews) means the grant is frozen, the same
                 // as completion. Checked inside this transaction on the order read.
@@ -2111,6 +2674,14 @@ function createPremiumHandlers(deps) {
                 const canceled = await cancelTrialReuse(trialReuseSubId, orderId, trialReuseReviewId);
                 if (canceled.status === 500) return { status: 500, outcome: 'subscription_cancel_failed' };
             }
+            if (duplicateInvoiceDeferred) {
+                // Finish the first attempt now; Stripe redelivers this invoice if needed.
+                const first = await finishDuplicateSubscription(orderId);
+                if (first) return first;
+                return { status: 500, outcome: 'duplicate_subscription_processing' };
+            }
+            const duplicateFailure = await finishDuplicateSubscription(orderId);
+            if (duplicateFailure) return duplicateFailure;
             return { status: 200, outcome: outcome };
         }
 
@@ -2124,7 +2695,7 @@ function createPremiumHandlers(deps) {
                 : ((Number.isFinite(rawUpdated) && rawUpdated > 0) ? rawUpdated : null);
             const outcome = await once(key, orderId || null, async function (tx, r) {
                 const o = r.order;
-                if (!o || o.provider !== 'stripe' || !r.entRef || (r.ent.stripeSubscriptionId && r.ent.stripeSubscriptionId !== obj.id)) return 'ignored';
+                if (!o || o.provider !== 'stripe' || !r.entRef || o.reviewReason === 'duplicate_subscription' || (r.ent.stripeSubscriptionId && r.ent.stripeSubscriptionId !== obj.id)) return 'ignored';
                 // A reused trial sent to review must not become renewing again.
                 if (o.status === 'review' && o.reviewReason === 'trial_reused') return 'review';
                 if (r.ent.trialReused === true || r.ent.frozenReason === 'trial_reused') {
@@ -2261,6 +2832,35 @@ function createPremiumHandlers(deps) {
                 return 'payment_failed_noted';
             });
             return { status: 200, outcome: outcome };
+        }
+
+        if (t === 'charge.refunded') {
+            // An automatic refund of an extra subscription must not freeze the
+            // subscription the player kept.
+            let marker = null;
+            for (const mid of [objId(obj.payment_intent), objId(obj.id)]) {
+                if (!mid || marker) continue;
+                const ms = await refundMarker(mid).get();
+                if (ms.exists && ms.data().duplicateRefund === true) marker = ms.data();
+            }
+            if (!marker) {
+                const direct = orderIdsForCharge(obj)[0];
+                if (direct) {
+                    const ds = await ref(COL.orders, direct).get();
+                    if (ds.exists && ds.data().reviewReason === 'duplicate_subscription') marker = { orderId: direct, reviewId: ds.data().duplicateReviewId || null };
+                }
+            }
+            if (marker) {
+                const outcome = await once(key, marker.orderId, async function (tx, r) {
+                    if (r.order && r.orderRef) {
+                        tx.update(r.orderRef, obj.refunded === true
+                            ? { refundedAtMs: r.nowMs, refundKind: 'full', refundedCents: Number(obj.amount_refunded) || null }
+                            : { partialRefundAtMs: r.nowMs, refundKind: r.order.refundKind === 'full' ? 'full' : 'partial', refundedCents: Number(obj.amount_refunded) || null });
+                    }
+                    return 'duplicate_refund_noted';
+                });
+                return { status: 200, outcome: outcome };
+            }
         }
 
         if (t === 'charge.refunded' || t === 'charge.dispute.created') {
@@ -2601,6 +3201,14 @@ function createPremiumHandlers(deps) {
             // (runbook) must survive the claim, like frozen.
             if (held.revoked === true) { r.ent.revoked = true; r.ent.revokedAtMs = held.revokedAtMs || nowMs; }
             writeEntitlement(tx, r);
+            const own = a.exists ? (a.data() || {}) : {};
+            if (own.stripeSubscriptionId && held.stripeSubscriptionId && own.stripeSubscriptionId !== held.stripeSubscriptionId &&
+                LIVE_SUB_STATUSES.indexOf(own.stripeSubscriptionStatus) !== -1 && LIVE_SUB_STATUSES.indexOf(held.stripeSubscriptionStatus) !== -1) {
+                review(tx, 'claimed_second_subscription', {
+                    uid: auth.uid, subscriptionId: held.stripeSubscriptionId, keptSubscriptionId: own.stripeSubscriptionId,
+                    customerId: held.stripeCustomerId || null,
+                }, nowMs, 'claim_' + sha([String(held.stripeSubscriptionId)]).slice(0, 40));
+            }
             tx.update(eRef, { claimedByUid: auth.uid, claimedAtMs: nowMs });
             const s = summarize(r.ent, nowMs);
             return { claimed: true, active: s.active, plan: s.plan, expiresAtMs: s.expiresAtMs };
@@ -3067,6 +3675,8 @@ module.exports = {
     btcpayOff,
     PERMANENT_COLLECTIONS,
     TURNSTILE_ACTION,
+    checkoutAccount,
+    checkoutIdempotencyKey,
     createPremiumHandlers,
     bindPremium,
 };

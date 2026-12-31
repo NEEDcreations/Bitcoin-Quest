@@ -278,7 +278,7 @@ function run(hostname, search, reply, plan, opts) {
         assert.ok(/#pmReceived \.signin\{min-height:44px;min-width:44px/.test(html));
         assert.ok(/@media \(prefers-color-scheme: light\)/.test(html));
         assert.ok(html.indexOf('Payment received') !== -1);
-        assert.ok(/premium\.js\?v=20261217_p322/.test(html));
+        assert.ok(/premium\.js\?v=20261231_v2947/.test(html));
     });
 
     test("Legal Founders' line (L5) is in the page, hidden until Founders' Lifetime is selected; shared text unchanged", function () {

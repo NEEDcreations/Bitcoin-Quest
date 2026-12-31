@@ -102,6 +102,15 @@ const parts = emu.split(':');
         await expect('self-grant Premium badge list stays blocked', function () { return updateDoc(doc(me, 'users', 'p1'), { visibleBadges: ['premium_member', 'premium_founders'] }); }, false);
         await expect('plant Premium freezes on profile create', function () { return setDoc(doc(other, 'users', 'p2'), { premiumStreakFreezes: { month: '2026-12', used: 0 }, premiumFlair: { kind: 'premium' } }); }, false);
         await expect('write Premium flair on public profile', function () { return setDoc(doc(me, 'public_profiles', 'p1'), { premiumFlair: { kind: 'founders' } }, { merge: true }); }, false);
+        await env.withSecurityRulesDisabled(async function (ctx) {
+            await setDoc(doc(ctx.firestore(), 'premium_checkout_sessions', 'p1_monthly'), { sessionId: 'cs_test_rules' });
+        });
+        await expect('read own checkout session record', function () { return getDoc(doc(me, 'premium_checkout_sessions', 'p1_monthly')); }, false);
+        await expect('read another checkout session record', function () { return getDoc(doc(other, 'premium_checkout_sessions', 'p1_monthly')); }, false);
+        await expect('signed-out read checkout session record', function () { return getDoc(doc(anon, 'premium_checkout_sessions', 'p1_monthly')); }, false);
+        await expect('create checkout session record', function () { return setDoc(doc(me, 'premium_checkout_sessions', 'new_record'), { sessionId: 'x' }); }, false);
+        await expect('update checkout session record', function () { return updateDoc(doc(me, 'premium_checkout_sessions', 'p1_monthly'), { sessionId: 'x' }); }, false);
+        await expect('delete checkout session record', function () { return deleteDoc(doc(me, 'premium_checkout_sessions', 'p1_monthly')); }, false);
         await expect('control: ordinary own-profile update still works', function () { return updateDoc(doc(me, 'users', 'p1'), { ghostMode: true }); }, true);
     } finally {
         await env.cleanup();

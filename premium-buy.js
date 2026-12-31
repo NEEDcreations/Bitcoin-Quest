@@ -41,6 +41,8 @@
         subscription_renewing: 'Turn off card renewal in Manage subscription before prepaying with bitcoin.',
         lightning_closed: 'Bitcoin checkout is not open yet. Card works now.',
         rate_limited: 'Too many tries. Please wait a few minutes.',
+        checkout_busy: 'Checkout is already opening. Please wait a moment and try again.',
+        payment_confirming: 'Your previous payment is being confirmed. Please wait a moment and do not pay again.',
         provider_error: 'Checkout could not start. Try again in a minute.',
         unconfirmed: 'Premium is for players 18 and older.',
         under18: 'Premium is for players 18 and older.',
@@ -529,6 +531,18 @@
             buy.disabled = true;
             buy.textContent = 'Opening checkout…';
             call('createPremiumCheckout', payload).then(function (r) {
+                if (r && r.portal === true) {
+                    var portalUrl = safePortalUrl(r.url);
+                    if (portalUrl) {
+                        msg.textContent = 'You already have a Premium subscription. Opening billing management…';
+                        location.assign(portalUrl);
+                        return;
+                    }
+                    buy.disabled = false;
+                    buy.textContent = 'Continue to payment';
+                    msg.textContent = r.message || 'You already have a Premium subscription. Use Manage subscription to change it.';
+                    return;
+                }
                 var u = safeCheckoutUrl(r && r.url, state.rail, st && st.btcpayHost);
                 if (!u) throw { details: { reason: 'provider_error' } };
                 if (state.plan === 'founders' && r && Number(r.holdExpMs) > Date.now()) {
