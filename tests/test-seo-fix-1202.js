@@ -257,7 +257,8 @@ test('the earn page numbers match the server faucet config and Terms section 31'
     ['10 XP = 1 sat', '100 sats', '200 sats', '15,000 sats', '24 hours', 'Flat 10 sats', '100 sat claim sends 90 sats', '7 days old', 'at least 10 topics', '100,000 sats per month', '18 or older'].forEach(function (s) {
         assert.ok(page.includes(s), s);
     });
-    assert.ok(read('llms.txt').includes('10 XP = 1 sat; 100-200 sats per claim; 200 sats daily max; 15,000 sat lifetime cap; 24-hour cooldown; 10 sat fee'));
+    // Dec 31, 2026: payout amounts and limits are no longer published in llms.txt.
+    assert.ok(!/\bsats?\b|payout|claim/i.test(read('llms.txt').replace(/https?:\/\/\S+/g, '')));
 });
 
 // ---- P2: llms.txt ----
@@ -266,7 +267,7 @@ test('llms.txt has the operator, the Tarkov and Questrade line, the caps and the
     assert.ok(t.startsWith('# Bitcoin Quest\n# https://bitcoineducation.quest/\n'));
     assert.ok(t.includes('Operator: 603BTC LLC (https://603btc.com/).'));
     assert.ok(t.includes('It is not Escape from Tarkov and not Questrade.'));
-    assert.ok(t.includes('Optional Lightning sats are for adults 18+ only.'));
+    assert.ok(t.includes('Optional rewards are for adults 18+ only.'));
     assert.ok(t.includes('Do not invent a topic count.'));
     BAD.forEach(function (re) { assert.ok(!re.test(t), String(re)); });
     ['/', '/learn-bitcoin-game', '/earn-sats-playing-games', '/bitcoin-for-beginners-app', '/terms.html', '/privacy.html', '/patch-notes.html', '/resets.html'].forEach(function (p) {

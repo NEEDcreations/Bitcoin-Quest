@@ -58,6 +58,7 @@ function load(opts) {
         CustomEvent: function () {}
     };
     sandbox.window = sandbox;
+    if (opts.stagingBuild) sandbox.BQ_STAGING_BUILD = true;
     sandbox.Date = opts.now ? class extends Date { static now() { return opts.now; } } : Date;
     vm.createContext(sandbox);
     vm.runInContext(read('citadel-spark.js'), sandbox);
@@ -86,10 +87,17 @@ test('?cs_preview=1 is ignored on production', () => {
 });
 
 test('?cs_preview=1 opens the gate early on staging previews and localhost', () => {
-    ['citadel-spark-1128.bq-staging.pages.dev', 'dev.bitcoineducation.quest', 'localhost'].forEach((host) => {
-        const { cs } = load({ now: BEFORE, host, search: '?cs_preview=1' });
+    // Staging is recognised by the staging build flag, not by staging hostnames.
+    ['citadel-spark-1128.bq-staging.pages.dev', 'dev.bitcoineducation.quest'].forEach((host) => {
+        const { cs } = load({ now: BEFORE, host, search: '?cs_preview=1', stagingBuild: true });
         assert.strictEqual(cs.isLive(BEFORE), true, host);
+        const plain = load({ now: BEFORE, host, search: '?cs_preview=1' });
+        assert.strictEqual(plain.cs.isLive(BEFORE), false, host + ' without the staging build flag stays gated');
     });
+    {
+        const { cs } = load({ now: BEFORE, host: 'localhost', search: '?cs_preview=1' });
+        assert.strictEqual(cs.isLive(BEFORE), true, 'localhost');
+    }
     const { cs } = load({ now: BEFORE, host: 'dev.bitcoineducation.quest' });
     assert.strictEqual(cs.isLive(BEFORE), false, 'staging without the flag stays gated');
 });
@@ -170,7 +178,7 @@ test('More quests Citadel row glows only after launch', () => {
 test('index.html and 404.html load citadel-spark.js and tag the Citadel row', () => {
     ['index.html', '404.html'].forEach((f) => {
         const h = read(f);
-        assert.ok(h.includes('<script src="/citadel-spark.js?v=20261230_v2902" defer></script>'), f);
+        assert.ok(h.includes('<script src="/citadel-spark.js?v=20261231_v2955" defer></script>'), f);
         assert.ok(h.includes('id="todayCitadelBtn" class="today-more-item"'), f);
     });
     const q = read('quests.js');

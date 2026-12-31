@@ -32,35 +32,8 @@ jobs:
       - name: Setup Pages
         uses: actions/configure-pages@983d7736d9b0ae728b81ab479565c72886d7745b # v5.0.0
 
-      - name: Stage static site (exclude sensitive dirs)
-        run: |
-          mkdir _site
-          rsync -a \
-            --exclude='functions/' \
-            --exclude='.wrangler/' \
-            --exclude='.firebase/' \
-            --exclude='.github/' \
-            --exclude='node_modules/' \
-            --exclude='_site/' \
-            --exclude='out/' \
-            --exclude='.git/' \
-            --exclude='*.sh' \
-            --exclude='*.py' \
-            --exclude='*.mjs' \
-            --exclude='*.bak' \
-            --exclude='*.src' \
-            --exclude='*.src.*' \
-            --exclude='tests/' \
-            --exclude='scripts/' \
-            --exclude='workers/' \
-            --exclude='.env' \
-            --exclude='.env.*' \
-            --exclude='firestore.rules' \
-            --exclude='storage.rules' \
-            --exclude='firestore.indexes.json' \
-            --exclude='*.md' \
-            --exclude='firebase.*.json' \
-            . _site/
+      - name: Stage static site (allowlist of files the site serves)
+        run: python3 scripts/hosting-allowlist.py . _site
 
       - name: Upload artifact
         uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3.0.1

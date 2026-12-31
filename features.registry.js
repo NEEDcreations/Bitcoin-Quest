@@ -2722,9 +2722,8 @@
         if (!h) return false;
         h = String(h).toLowerCase().replace(/\.+$/, '');
         if (h === 'bitcoin-quest.pages.dev' || /\.bitcoin-quest\.pages\.dev$/.test(h)) return false;
-        if (h === 'dev.bitcoineducation.quest' || h === 'bq-staging.pages.dev') return true;
-        if (/\.bq-staging\.pages\.dev$/.test(h)) return true;
-        if (h === 'bitcoin-quest-staging.web.app' || h === 'bitcoin-quest-staging.firebaseapp.com') return true;
+        // Staging builds set window.BQ_STAGING_BUILD; staging hostnames are not listed here.
+        if (typeof window !== 'undefined' && window && window.BQ_STAGING_BUILD === true) return true;
         return h === 'localhost' || h === '127.0.0.1';
     }
     function tctvCh22CopyLive(nowMs) {
@@ -2735,7 +2734,6 @@
             h = String(h).toLowerCase().replace(/\.+$/, '');
             if (h === 'bitcoin-quest.pages.dev' || /\.bitcoin-quest\.pages\.dev$/.test(h)) return false;
             var cfg = (typeof FIREBASE_CONFIG !== 'undefined' && FIREBASE_CONFIG) || (typeof window !== 'undefined' && window && window.FIREBASE_CONFIG) || null;
-            if (cfg && cfg.projectId === 'bitcoin-quest-staging') return true;
             if (tctvCh22StagingHost(h)) return true;
         } catch (e) {}
         return false;

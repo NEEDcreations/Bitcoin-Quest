@@ -36,6 +36,8 @@ function gateOn(opts) {
         clearTimeout: function () {},
     };
     if (opts.projectId) sb.FIREBASE_CONFIG = { projectId: opts.projectId };
+    sb.window = sb;
+    if (opts.stagingBuild) sb.BQ_STAGING_BUILD = true;
     if (opts.user !== undefined) sb.currentUser = opts.user;
     if (opts.admin) sb._isAdminClaim = true;
     sb.document = {
@@ -69,7 +71,7 @@ test('M1: bitcoin-quest.pages.dev and its preview subdomains stay gated before J
 });
 
 test('M1: a live mirror stays gated even if the staging projectId were present', function () {
-    const r = gateOn({ now: JAN3 - 1, host: 'bitcoin-quest.pages.dev', projectId: 'bitcoin-quest-staging', user: PREMIUM });
+    const r = gateOn({ now: JAN3 - 1, host: 'bitcoin-quest.pages.dev', projectId: 'bitcoin-quest-staging', user: PREMIUM, stagingBuild: true });
     assert.strictEqual(r.copyLive, false);
     assert.strictEqual(r.visible, false);
 });
@@ -82,16 +84,19 @@ test('M1: unknown hosts and live hosts stay gated before Jan 3', function () {
     }
 });
 
-test('M1: explicit staging hosts unlock early', function () {
+test('M1: staging builds unlock early; staging hostnames alone do not', function () {
     for (const host of STAGING_HOSTS) {
-        const r = gateOn({ now: JAN3 - 1, host: host, projectId: LIVE_PROJECT, user: PREMIUM });
+        const local = host === 'localhost' || host === '127.0.0.1';
+        const plain = gateOn({ now: JAN3 - 1, host: host, projectId: LIVE_PROJECT, user: PREMIUM });
+        assert.strictEqual(plain.copyLive, local, host + ' without the staging build flag');
+        const r = gateOn({ now: JAN3 - 1, host: host, projectId: LIVE_PROJECT, user: PREMIUM, stagingBuild: true });
         assert.strictEqual(r.copyLive, true, host);
         assert.strictEqual(r.visible, true, host);
     }
 });
 
-test('M1: the staging Firebase project unlocks early on any non-live-mirror host', function () {
-    const r = gateOn({ now: JAN3 - 1, host: 'some-preview.example', projectId: 'bitcoin-quest-staging', user: PREMIUM });
+test('M1: the staging build flag unlocks early on any non-live-mirror host', function () {
+    const r = gateOn({ now: JAN3 - 1, host: 'some-preview.example', projectId: 'bitcoin-quest-staging', user: PREMIUM, stagingBuild: true });
     assert.strictEqual(r.copyLive, true);
     assert.strictEqual(r.visible, true);
 });

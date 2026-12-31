@@ -76,6 +76,7 @@ function page(opts) {
     sb.switchStation = function (id) { switched.push(id); sb._currentStation = id; };
     sb.tctvStationCatalog = function () { return [{ n: 21, id: 'tutorials' }, { n: 22, id: 'bq-originals' }]; };
     sb.window = sb;
+    if (opts.stagingBuild) sb.BQ_STAGING_BUILD = true;
     vm.createContext(sb);
     if (opts.registry !== false) vm.runInContext(registrySrc, sb);
     vm.runInContext(ch22src, sb);
@@ -128,7 +129,7 @@ test('live before Jan 3: an admin sees ch22', function () {
 });
 
 test('staging and preview hosts see ch22 before Jan 3', function () {
-    const p = page({ now: JAN3 - 86400000, host: 'bitcoin-quest-staging.web.app', user: PREMIUM });
+    const p = page({ now: JAN3 - 86400000, host: 'bitcoin-quest-staging.web.app', user: PREMIUM, stagingBuild: true });
     assert.strictEqual(p.api.isVisible(), true);
     assert.strictEqual(p.api.isUnlocked(), true);
     assert.notStrictEqual(p.row.style.display, 'none');

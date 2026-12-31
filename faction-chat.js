@@ -30,9 +30,8 @@
     function previewHost() {
         var h = String((window.location && location.hostname) || '').toLowerCase();
         if (h === 'localhost' || h === '127.0.0.1') return true;
-        if (h === 'dev.bitcoineducation.quest') return true;
-        if (h === 'bq-staging.pages.dev' || /\.bq-staging\.pages\.dev$/.test(h)) return true;
-        if (h === 'bitcoin-quest-staging.web.app' || h === 'bitcoin-quest-staging.firebaseapp.com') return true;
+        // Staging builds set window.BQ_STAGING_BUILD; staging hostnames are not listed here.
+        if (window.BQ_STAGING_BUILD === true) return true;
         return false;
     }
     function isAdmin() { return window._isAdminClaim === true; }

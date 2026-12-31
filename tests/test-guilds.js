@@ -671,7 +671,15 @@ async function main() {
             return sb.bqGuilds._previewHost();
         }
         ['bitcoineducation.quest', 'bitcoin-quest.pages.dev', 'x.bitcoin-quest.pages.dev', 'bitcoinquest.app', 'evil-bq-staging.pages.dev'].forEach(function (h) { assert.strictEqual(hostOk(h), false, h); });
-        ['localhost', 'dev.bitcoineducation.quest', 'bq-staging.pages.dev', 'abc.bq-staging.pages.dev', 'bitcoin-quest-staging.web.app'].forEach(function (h) { assert.strictEqual(hostOk(h), true, h); });
+        ['localhost'].forEach(function (h) { assert.strictEqual(hostOk(h), true, h); });
+        // Staging hostnames alone no longer unlock the preview; the staging build flag does.
+        ['dev.bitcoineducation.quest', 'bq-staging.pages.dev', 'abc.bq-staging.pages.dev', 'bitcoin-quest-staging.web.app'].forEach(function (h) { assert.strictEqual(hostOk(h), false, h); });
+        const js2 = js;
+        const sb = { location: { hostname: 'dev.bitcoineducation.quest' }, document: {}, Date: Date, BQ_STAGING_BUILD: true };
+        sb.window = sb;
+        vm.createContext(sb);
+        vm.runInContext(js2, sb);
+        assert.strictEqual(sb.bqGuilds._previewHost(), true, 'staging build flag');
     });
 
     console.log('\n' + passed + ' passed, ' + failed + ' failed');

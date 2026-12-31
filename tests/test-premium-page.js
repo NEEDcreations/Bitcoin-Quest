@@ -149,7 +149,7 @@ function run(hostname, search, reply, plan, opts) {
         location: { hostname: hostname, search: search, assign: function (u) { assigned = u; } },
         URLSearchParams: URLSearchParams,
         document: { getElementById: el, createElement: function () { return {}; }, head: { appendChild: function () {} } },
-        window: { turnstile: { getResponse: function () { return 'tok'; }, reset: function () {} } },
+        window: Object.assign({ turnstile: { getResponse: function () { return 'tok'; }, reset: function () {} } }, o.window || {}),
         fetch: function (url, init) { sent.push({ url: url, body: JSON.parse(init.body) }); return Promise.resolve({ json: function () { return Promise.resolve(reply); } }); },
     };
     vm.runInNewContext(o.js || js, ctx);
@@ -159,7 +159,7 @@ function run(hostname, search, reply, plan, opts) {
 
 (async function () {
     const okReply = { ok: true, url: 'https://checkout.stripe.com/c/pay/cs_test_1' };
-    const a = await run('preview1.bitcoin-quest.pages.dev', '?src=YT-1217', okReply);
+    const a = await run('preview1.bq-staging.pages.dev', '?src=YT-1217', okReply, null, { window: { BQ_PREMIUM_CHECKOUT_ENDPOINT: 'https://us-central1-bitcoin-quest-staging.cloudfunctions.net/premiumPublicCheckout' } });
     test('preview host posts to staging with src tag', function () {
         assert.strictEqual(a.sent[0].url, 'https://us-central1-bitcoin-quest-staging.cloudfunctions.net/premiumPublicCheckout');
         assert.deepStrictEqual(a.sent[0].body, { plan: 'yearly', rail: 'card', email: 'buyer@example.com', turnstileToken: 'tok', acceptTerms: true, autoRenewConsent: true, confirm18: true, src: 'yt-1217' });
@@ -278,7 +278,7 @@ function run(hostname, search, reply, plan, opts) {
         assert.ok(/#pmReceived \.signin\{min-height:44px;min-width:44px/.test(html));
         assert.ok(/@media \(prefers-color-scheme: light\)/.test(html));
         assert.ok(html.indexOf('Payment received') !== -1);
-        assert.ok(/premium\.js\?v=20261217_p322/.test(html));
+        assert.ok(/premium\.js\?v=20261231_v2955/.test(html));
     });
 
     test("Legal Founders' line (L5) is in the page, hidden until Founders' Lifetime is selected; shared text unchanged", function () {

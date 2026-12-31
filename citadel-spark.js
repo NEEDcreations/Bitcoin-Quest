@@ -37,11 +37,14 @@
         slow: ['Too many tries. Please wait a minute and try again.', 'err'],
         down: ["Sign-up isn't available right now. Please try again later.", 'err']
     };
-    var PREVIEW_HOSTS = /^(localhost|127\.0\.0\.1|dev\.bitcoineducation\.quest|[a-z0-9-]+\.bq-staging\.pages\.dev|bitcoin-quest-staging\.(web\.app|firebaseapp\.com))$/;
+    // Staging previews are enabled by the staging build (window.BQ_STAGING_BUILD),
+    // not by naming staging hosts. Localhost stays available for local QA.
+    var PREVIEW_HOSTS = /^(localhost|127\.0\.0\.1)$/;
 
     function previewAllowed(loc, store) {
         loc = loc || (typeof location !== 'undefined' ? location : null);
-        if (!loc || !PREVIEW_HOSTS.test(String(loc.hostname || ''))) return false;
+        var stagingBuild = typeof window !== 'undefined' && window.BQ_STAGING_BUILD === true;
+        if (!loc || !(stagingBuild || PREVIEW_HOSTS.test(String(loc.hostname || '')))) return false;
         var q = '';
         try { q = new URLSearchParams(loc.search || '').get('cs_preview'); } catch (_) {}
         store = store || (typeof sessionStorage !== 'undefined' ? sessionStorage : null);

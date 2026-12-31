@@ -64,6 +64,15 @@ JSON
 rm -rf "$OUT"; mkdir -p "$OUT"
 tar -C "$SRC" --exclude=./out --exclude=./_site --exclude='./.?*' --exclude='*/.?*' --exclude=functions --exclude=workers --exclude=scripts --exclude=tests --exclude=docs --exclude=node_modules --exclude='*.sh' --exclude='*.md' --exclude='*.py' --exclude='*.rules' --exclude='*.bak*' --exclude=firebase.json --exclude='firebase.*.json' --exclude=firestore.indexes.json --exclude=CNAME -cf - . | tar -C "$OUT" -xf -
 
+# Publish only files the site serves (scripts/hosting-allowlist.py). Drops
+# *.src, bundle.src.js, tools/, githooks/, dev/, reports, drafts and legacy
+# files that the tar excludes above missed.
+ALLOW_TMP=$(mktemp -d /tmp/bq-staging-allow.XXXXXX)
+python3 "$(dirname "$(realpath "$0")")/hosting-allowlist.py" "$OUT" "$ALLOW_TMP/site"
+find "$OUT" -mindepth 1 -delete
+cp -a "$ALLOW_TMP/site/." "$OUT/"
+rm -rf "$ALLOW_TMP"
+
 # Hidden-file excludes drop dot-directories. Re-copy Digital Asset Links so a
 # staging TWA origin can serve /.well-known/assetlinks.json.
 if [ -d "$SRC/.well-known" ]; then
@@ -101,9 +110,29 @@ if ticker:
   print('pointed newsletter-data.json at Signal ticker worker in',n2,'files')
 
 idx=os.path.join(out,'index.html'); s=open(idx).read()
-s=s.replace('<head>','<head>\n<meta name="robots" content="noindex,nofollow">',1)
+# noindex meta on every staging HTML page (output only; repo index.html/404.html unchanged)
+for _root,_dirs,_fs in os.walk(out):
+  for _f in _fs:
+    if not _f.endswith('.html'): continue
+    _p=os.path.join(_root,_f); _s=open(_p,encoding='utf-8',errors='surrogateescape').read()
+    if 'name="robots" content="noindex' in _s: continue
+    _m=re.search(r'<meta\s+name=["\']robots["\'][^>]*>', _s, re.I)
+    if _m: _s=_s[:_m.start()]+'<meta name="robots" content="noindex,nofollow">'+_s[_m.end():]
+    elif '<head>' in _s: _s=_s.replace('<head>','<head>\n<meta name="robots" content="noindex,nofollow">',1)
+    open(_p,'w',encoding='utf-8',errors='surrogateescape').write(_s)
+# Staging build flag: lets client JS enable staging-only previews without
+# naming staging hosts. Never present in production output.
+_flag='<script>window.BQ_STAGING_BUILD=true;window.BQ_PREMIUM_CHECKOUT_ENDPOINT="https://us-central1-bitcoin-quest-staging.cloudfunctions.net/premiumPublicCheckout";</script>'
+for _root,_dirs,_fs in os.walk(out):
+  for _f in _fs:
+    if _f.endswith('.html'):
+      _p=os.path.join(_root,_f); _s=open(_p,encoding='utf-8',errors='surrogateescape').read()
+      if '<head>' in _s and 'BQ_STAGING_BUILD' not in _s:
+        _s=_s.replace('<head>','<head>\n'+_flag,1)
+        open(_p,'w',encoding='utf-8',errors='surrogateescape').write(_s)
+s=open(idx,encoding='utf-8',errors='surrogateescape').read()
 s=s.replace('</body>','<div style="position:fixed;bottom:0;left:0;z-index:2147483647;background:#c00;color:#fff;font:bold 11px sans-serif;padding:2px 6px;pointer-events:none">STAGING · fake data</div></body>',1)
-open(idx,'w').write(s)
+open(idx,'w',encoding='utf-8',errors='surrogateescape').write(s)
 PY
 grep -q 'projectId: "bitcoin-quest-staging"' $OUT/firebase-config.js
 ! grep -rlI 'AIzaSyDLwucmRxjoJp2KMBTi2ujf0mlVkgLHyKk\|1055248200518' $OUT

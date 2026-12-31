@@ -52,6 +52,7 @@ function page(opts) {
         },
     };
     sb.window = sb;
+    if (opts.stagingBuild) sb.BQ_STAGING_BUILD = true;
     vm.createContext(sb);
     vm.runInContext(read('features.registry.js'), sb);
     return {
@@ -85,7 +86,7 @@ test('from Jan 3 12:00 AM ET the Nacho tip says 22 curated channels', function (
 });
 
 test('on staging and preview hosts the Nacho tip says 22 before Jan 3', function () {
-    const p = page({ now: JAN3 - 86400000, host: 'bitcoin-quest-staging.web.app' });
+    const p = page({ now: JAN3 - 86400000, host: 'bitcoin-quest-staging.web.app', stagingBuild: true });
     p.show(TIP);
     assert.strictEqual(p.textEl.innerHTML, TIP22);
 });

@@ -553,7 +553,7 @@ async function post(w, uid, f, text, c) {
 
     function loadClient(host, opts) {
         const o = opts || {};
-        const win = { location: { hostname: host }, _isAdminClaim: !!o.admin };
+        const win = { location: { hostname: host }, _isAdminClaim: !!o.admin, BQ_STAGING_BUILD: !!o.stagingBuild };
         const sandbox = { window: win, location: win.location, Date: Date, URL: URL, console: console };
         sandbox.auth = { currentUser: o.signedOut ? null : { uid: 'memHornet1', isAnonymous: !!o.anon } };
         sandbox.currentUser = { faction: o.faction == null ? HB : o.faction };
@@ -566,8 +566,13 @@ async function post(w, uid, f, text, c) {
     await test('client gate: fails closed on bitcoin-quest.pages.dev (and subdomains) and live; staging hosts preview', async function () {
         const live = ['bitcoineducation.quest', 'www.bitcoineducation.quest', 'bitcoin-quest.pages.dev', 'abc123.bitcoin-quest.pages.dev', 'bitcoin-education-archive.web.app', 'evil-bq-staging.pages.dev.attacker.com', 'xbq-staging.pages.dev'];
         live.forEach(function (h) { assert.strictEqual(loadClient(h)._previewHost(), false, h); });
-        ['bitcoin-quest-staging.web.app', 'bitcoin-quest-staging.firebaseapp.com', 'dev.bitcoineducation.quest', 'bq-staging.pages.dev', 'pr-5.bq-staging.pages.dev', 'localhost', '127.0.0.1']
-            .forEach(function (h) { assert.strictEqual(loadClient(h)._previewHost(), true, h); });
+        ['localhost', '127.0.0.1'].forEach(function (h) { assert.strictEqual(loadClient(h)._previewHost(), true, h); });
+        // Staging hostnames alone no longer unlock the preview; the staging build flag does.
+        ['bitcoin-quest-staging.web.app', 'bitcoin-quest-staging.firebaseapp.com', 'dev.bitcoineducation.quest', 'bq-staging.pages.dev', 'pr-5.bq-staging.pages.dev']
+            .forEach(function (h) {
+                assert.strictEqual(loadClient(h)._previewHost(), false, h);
+                assert.strictEqual(loadClient(h, { stagingBuild: true })._previewHost(), true, h + ' staging build');
+            });
         if (Date.now() < fc.LAUNCH_MS) {
             assert.deepStrictEqual(Array.from(loadClient('bitcoin-quest.pages.dev').channels()), []);
             assert.deepStrictEqual(Array.from(loadClient('bitcoineducation.quest').channels()), []);

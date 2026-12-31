@@ -6,7 +6,6 @@
   var LIVE_HOSTS = ['bitcoineducation.quest', 'www.bitcoineducation.quest'];
   var ENDPOINTS = {
     live: 'https://us-central1-bitcoin-education-archive.cloudfunctions.net/premiumPublicCheckout',
-    staging: 'https://us-central1-bitcoin-quest-staging.cloudfunctions.net/premiumPublicCheckout'
   };
   // Flip to true only once bitcoin checkout is open (shows the 10% line).
   var SHOW_BTC_LINE = false;
@@ -53,7 +52,13 @@
     syncTerms();
   })();
 
-  function endpoint() { return LIVE_HOSTS.indexOf(location.hostname) !== -1 ? ENDPOINTS.live : ENDPOINTS.staging; }
+  // The staging build sets window.BQ_PREMIUM_CHECKOUT_ENDPOINT; the staging
+  // endpoint is not named in the production file.
+  function endpoint() {
+    if (LIVE_HOSTS.indexOf(location.hostname) !== -1) return ENDPOINTS.live;
+    var staging = window.BQ_PREMIUM_CHECKOUT_ENDPOINT;
+    return typeof staging === 'string' && /^https:\/\//.test(staging) ? staging : ENDPOINTS.live;
+  }
   function cleanSrc(v) { v = String(v || '').toLowerCase().trim(); return /^[a-z0-9][a-z0-9_-]{0,39}$/.test(v) ? v : ''; }
   var PLAN_NAMES = { monthly: 'monthly', yearly: 'yearly', founders: "Founders' Lifetime" };
   function allowlistedPlan(raw) {

@@ -5,7 +5,7 @@ Bitcoin Quest (also called the Bitcoin Education Archive) is a free Bitcoin lear
 
 It is not Escape from Tarkov and not Questrade.
 
-Education stays free. Optional Lightning sats are for adults 18+ only. Caps: 10 XP = 1 sat; 100-200 sats per claim; 200 sats daily max; 15,000 sat lifetime cap; 24-hour cooldown; 10 sat fee. App-wide payout limit: 100,000 sats per month. Under 18 needs a parent or guardian and cannot use sats or prize features. Rewards are a thank-you for learning, not wages or a paycheck.
+Education stays free. Optional rewards are for adults 18+ only. Under 18 needs a parent or guardian and cannot use prize features.
 
 Do not invent a topic count.
 

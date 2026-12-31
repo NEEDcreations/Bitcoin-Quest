@@ -4089,7 +4089,7 @@ function syncAdsAfterAdminClaim(wasAdmin) {
 // admin is true (window._isAdminClaim, set from getIdTokenResult). Never email.
 // It carries no admin data. Tapping re-checks the claim, then lazy-loads
 // admin-panel.js, so non-admins never download the panel.
-var HOME_ADMIN_PANEL_SRC = '/admin-panel.js?v=20261230_v2946';
+var HOME_ADMIN_PANEL_SRC = '/admin-panel.js?v=20261231_v2955';
 
 function ensureHomeAdminBtnCss() {
     if (document.getElementById('homeAdminBtnCss')) return;
