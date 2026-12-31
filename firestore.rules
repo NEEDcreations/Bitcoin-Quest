@@ -1521,6 +1521,7 @@ service cloud.firestore {
         allow read: if request.auth != null
                     && dmMemberOfValidConvo();
         allow create: if clientWritesOk() && (request.auth != null
+                      && messageId != 'nacho-buddy-welcome'
                       && !request.auth.token.firebase.sign_in_provider.matches('anonymous')
                       && dmMemberOfValidConvo()
                       && seedLockFree()

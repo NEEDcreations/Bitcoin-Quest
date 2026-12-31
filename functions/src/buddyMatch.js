@@ -154,10 +154,10 @@ function welcomeText(record) {
         '📖 Learner: @' + learnerName + ' (' + learnerLevel + ')' +
         (learnerIntro ? '\n\n' + learnerName + ' wants to learn about: "' + learnerIntro + '"' : '') +
         (teacherIntro ? '\n' + teacherName + ' says: "' + teacherIntro + '"' : '') +
-        '\n\nI\'m Nacho 🦌 — your Bitcoin education deer! Here\'s how this works:' +
-        '\n\n• Ask ANY Bitcoin question and I\'ll answer it right away' +
-        '\n• @' + teacherName + ' can jump in anytime to add real-world context, tips, and personal experience on top of my answers' +
-        '\n• Between Nacho + a real teacher, you\'ve got the best of both worlds! 🧡' +
+        '\n\nI\'m Nacho 🦌 — your Bitcoin education deer! Have fun learning together:' +
+        '\n\n• Share your Bitcoin questions and ideas with each other' +
+        '\n• @' + teacherName + ' can add real-world context, tips, and personal experience' +
+        '\n• Say hello and enjoy the conversation! 🧡' +
         '\n\n🧊 Icebreaker to get started: "' + icebreaker + '"';
     return nachoWelcome;
 }

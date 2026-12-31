@@ -205,6 +205,10 @@ let firstMatch;
         assert.ok(m.text.includes('Lee wants to learn about: "How wallets work"'));
         assert.ok(m.text.includes('Tess says: "Happy to explain wallets"'));
         assert.ok(m.text.includes("I'm Nacho 🦌"));
+        assert.ok(m.text.includes('Share your Bitcoin questions and ideas with each other'));
+        assert.ok(m.text.includes('@Tess can add real-world context, tips, and personal experience'));
+        assert.ok(m.text.includes('Say hello and enjoy the conversation! 🧡'));
+        assert.ok(!m.text.includes('answer'));
         assert.ok(m.text.includes('🧊 Icebreaker to get started:'));
         const c = (await convo('welcomeLearner', 'welcomeTeacher').get()).data();
         assert.deepStrictEqual(Object.keys(c).sort(), ['isBuddyMatch', 'lastMessage', 'lastMessageTime', 'lastSenderUid', 'participantNames', 'participants']);
@@ -351,6 +355,33 @@ let firstMatch;
             senderUid: 'welcomeLearner', senderName: '🦌 Nacho', text: 'Pretend welcome', isNachoAuto: true,
         }), 'signed-out write');
         assert.deepStrictEqual(await messages('welcomeLearner', 'welcomeTeacher'), before);
+    });
+
+    await test('clients cannot create a DM with the reserved welcome id, but can send normal messages', async function () {
+        const ref = convo('existingA', 'existingB');
+        await ref.set({
+            participants: ['existingA', 'existingB'],
+            participantNames: { existingA: 'Alex', existingB: 'Blair' },
+        });
+        const welcomeRef = ref.collection('messages').doc('nacho-buddy-welcome');
+        for (const uid of ['existingA', 'existingB']) {
+            const token = users[uid].idToken;
+            const data = { senderUid: uid, senderName: NAMES[uid], text: 'Hello buddy' };
+            assert.strictEqual((await welcomeRef.get()).exists, false);
+            denied(await clientCreate(token, welcomeRef.path, data), uid + ' reserved welcome id');
+            assert.strictEqual((await welcomeRef.get()).exists, false);
+            allowed(await clientCreate(token, ref.path + '/messages/normal-' + uid, data), uid + ' normal message');
+        }
+        const snap = await ref.collection('messages').get();
+        assert.deepStrictEqual(snap.docs.map(function (d) { return d.id; }).sort(), ['normal-existingA', 'normal-existingB']);
+
+        // The server can still create the reserved welcome in an existing conversation.
+        await call('existingB', 'teach');
+        const res = await call('existingA', 'learn');
+        assert.strictEqual(res.created, true);
+        const welcome = await welcomeRef.get();
+        assert.ok(welcome.exists);
+        assert.strictEqual(welcome.data().isNachoAuto, true);
     });
 
     console.log('\n' + passed + ' passed, ' + failed + ' failed');
