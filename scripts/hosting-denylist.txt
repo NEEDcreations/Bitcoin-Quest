@@ -395,7 +395,6 @@ mobile-ux.js
 nacho-closet.js
 nacho-closet.js.src
 nacho-engage.js
-og-image.png
 og-image.svg
 onboarding.js.src
 performance-patches.js

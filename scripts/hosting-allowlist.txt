@@ -644,6 +644,7 @@ needisbored.html
 needisbored/index.html
 newsletter-data.json
 notifications.js
+og-image.png
 og/achievements/badge.png
 og/achievements/bip_breakthrough.png
 og/achievements/cert_protocol.png

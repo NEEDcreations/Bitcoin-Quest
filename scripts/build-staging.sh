@@ -66,7 +66,16 @@ JSON
 rm -rf "$OUT"; mkdir -p "$OUT"
 tar -C "$SRC" --exclude=./out --exclude=./_site --exclude='./.?*' --exclude='*/.?*' --exclude=functions --exclude=workers --exclude=scripts --exclude=tests --exclude=docs --exclude=node_modules --exclude='*.sh' --exclude='*.md' --exclude='*.py' --exclude='*.rules' --exclude='*.bak*' --exclude=firebase.json --exclude='firebase.*.json' --exclude=firestore.indexes.json --exclude=CNAME -cf - . | tar -C "$OUT" -xf -
 
-# Hidden-file excludes drop dot-directories. Re-copy Digital Asset Links so a
+# Publish only files the site serves (scripts/hosting-allowlist.py). Drops
+# *.src, bundle.src.js, tools/, githooks/, dev/, reports, drafts and legacy
+# files that the tar excludes above missed.
+ALLOW_TMP=$(mktemp -d /tmp/bq-staging-allow.XXXXXX)
+python3 "$(dirname "$(realpath "$0")")/hosting-allowlist.py" "$OUT" "$ALLOW_TMP/site"
+find "$OUT" -mindepth 1 -delete
+cp -a "$ALLOW_TMP/site/." "$OUT/"
+rm -rf "$ALLOW_TMP"
+
+ Re-copy Digital Asset Links so a
 # staging TWA origin can serve /.well-known/assetlinks.json.
 if [ -d "$SRC/.well-known" ]; then
   rm -rf "$OUT/.well-known"
