@@ -52,8 +52,10 @@ if [ -e "$OUT_ABS" ] && { [ ! -d "$OUT_ABS" ] || [ -L "$OUT_ABS" ]; }; then
   exit 1
 fi
 if [ -d "$OUT_ABS" ] && [ -n "$(ls -A "$OUT_ABS")" ]; then
-  if ! grep -qxE 'built [0-9a-f]{7,40}' "$OUT_ABS/staging-build.txt" 2>/dev/null; then
-    echo "REFUSING: OUT '$OUT_ABS' is not empty and has no staging-build.txt marker from an earlier build; not deleting it." >&2
+  # The marker lives beside OUT (OUT.bq-staging-marker), never inside it, so it
+  # is not uploaded. An older build's staging-build.txt inside OUT still counts.
+  if ! grep -qxE 'built [0-9a-f]{7,40}' "$OUT_ABS.bq-staging-marker" 2>/dev/null && ! grep -qxE 'built [0-9a-f]{7,40}' "$OUT_ABS/staging-build.txt" 2>/dev/null; then
+    echo "REFUSING: OUT '$OUT_ABS' is not empty and has no marker from an earlier build; not deleting it." >&2
     exit 1
   fi
 fi
@@ -172,5 +174,6 @@ if [ "${STAGING_TURNSTILE_TEST_SITEKEY:-}" = "1" ]; then
 fi
 printf 'User-agent: *\nDisallow: /\n' > $OUT/robots.txt
 printf '/*\n  X-Robots-Tag: noindex, nofollow\n' > $OUT/_headers
-echo "built $(git -C $SRC rev-parse --short HEAD)" > $OUT/staging-build.txt
-cat $OUT/staging-build.txt
+rm -f "$OUT/staging-build.txt"
+echo "built $(git -C $SRC rev-parse --short HEAD)" > "$OUT.bq-staging-marker"
+cat "$OUT.bq-staging-marker"

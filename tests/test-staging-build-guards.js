@@ -68,7 +68,7 @@ function writeFixture(dir, opts) {
         '<head><title>fixture</title></head><body><div id="turnstile"' + keyAttr + '></div></body>'
     );
     fs.writeFileSync(
-        path.join(dir, 'extra.html'),
+        path.join(dir, 'premium.html'),
         '<head><title>extra</title></head><body></body>'
     );
     fs.writeFileSync(
@@ -220,7 +220,8 @@ add('a marked build dir and a RUNNER_TEMP subdir can be rebuilt outside the chec
         const rebuilt = runBuild({ SRC: fixture, OUT: marked });
         assert.strictEqual(rebuilt.status, 0, (rebuilt.stderr || '') + (rebuilt.stdout || ''));
         assert.ok(!fs.existsSync(path.join(marked, 'delete-me.txt')));
-        assert.strictEqual(fs.readFileSync(path.join(marked, 'staging-build.txt'), 'utf8').trim(), 'built ' + sha);
+        assert.ok(!fs.existsSync(path.join(marked, 'staging-build.txt')), 'staging-build.txt is not published');
+        assert.strictEqual(fs.readFileSync(marked + '.bq-staging-marker', 'utf8').trim(), 'built ' + sha);
         const config = fs.readFileSync(path.join(marked, 'firebase-config.js'), 'utf8');
         assert.ok(config.includes('projectId: "bitcoin-quest-staging"'));
         assert.ok(!config.includes(LIVE_PROJECT));
@@ -230,7 +231,8 @@ add('a marked build dir and a RUNNER_TEMP subdir can be rebuilt outside the chec
         fs.mkdirSync(runnerOut);
         const viaRunner = runBuild({ SRC: fixture, OUT: runnerOut, RUNNER_TEMP: runner });
         assert.strictEqual(viaRunner.status, 0, (viaRunner.stderr || '') + (viaRunner.stdout || ''));
-        assert.ok(fs.existsSync(path.join(runnerOut, 'staging-build.txt')));
+        assert.ok(!fs.existsSync(path.join(runnerOut, 'staging-build.txt')), 'staging-build.txt is not published');
+        assert.ok(fs.existsSync(runnerOut + '.bq-staging-marker'));
 
         const runnerRoot = runBuild({ SRC: fixture, OUT: runner, RUNNER_TEMP: runner });
         assert.notStrictEqual(runnerRoot.status, 0);
@@ -256,7 +258,7 @@ add('debug token and Turnstile test key are injected only for the bq-staging pro
         });
         assert.strictEqual(happy.status, 0, (happy.stderr || '') + (happy.stdout || ''));
         const index = fs.readFileSync(path.join(out, 'index.html'), 'utf8');
-        const extra = fs.readFileSync(path.join(out, 'extra.html'), 'utf8');
+        const extra = fs.readFileSync(path.join(out, 'premium.html'), 'utf8');
         const encoded = 'self.FIREBASE_APPCHECK_DEBUG_TOKEN=' + JSON.stringify(TOKEN);
         assert.ok(index.includes(encoded), 'token should be JSON-encoded in index.html');
         assert.ok(extra.includes(encoded), 'token should be injected into every html page');
@@ -370,19 +372,20 @@ add('Turnstile swap refuses a missing live key and ignores any flag other than 1
 add('the default OUT directory is /tmp/bq-staging-out.* and is not the checkout', function () {
     const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'bq-staging-src-'));
     const before = new Set(fs.readdirSync('/tmp').filter(function (name) {
-        return name.indexOf('bq-staging-out.') === 0;
+        return name.indexOf('bq-staging-out.') === 0 && !name.endsWith('.bq-staging-marker');
     }));
     try {
         writeFixture(fixture);
         const built = runBuild({ SRC: fixture });
         assert.strictEqual(built.status, 0, (built.stderr || '') + (built.stdout || ''));
         const created = fs.readdirSync('/tmp').filter(function (name) {
-            return name.indexOf('bq-staging-out.') === 0 && !before.has(name);
+            return name.indexOf('bq-staging-out.') === 0 && !before.has(name) && !name.endsWith('.bq-staging-marker');
         });
         assert.strictEqual(created.length, 1, 'expected one new staging out dir, got ' + created.join(','));
         const out = path.join('/tmp', created[0]);
         try {
-            assert.ok(fs.existsSync(path.join(out, 'staging-build.txt')));
+            assert.ok(!fs.existsSync(path.join(out, 'staging-build.txt')), 'staging-build.txt is not published');
+            assert.ok(fs.existsSync(out + '.bq-staging-marker'));
             assert.ok(fs.readFileSync(path.join(out, 'firebase-config.js'), 'utf8').includes('bitcoin-quest-staging'));
             assert.ok(!out.startsWith(root));
         } finally {
