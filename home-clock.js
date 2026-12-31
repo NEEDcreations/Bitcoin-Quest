@@ -55,7 +55,9 @@
     }
 
     var resetCache = {};
+    var resetBasis = '';
     function upcoming(events, now, w) {
+        var basis = clockBasis();
         var items = [];
         events.forEach(function (e, order) {
             try {
@@ -64,7 +66,8 @@
                     var R = w.ResetReminders;
                     var def = R && R.BY_ID && R.BY_ID[e.reset];
                     if (!def || !def.when) return;
-                    var c = resetCache[e.reset];
+                    if (resetBasis !== basis) { resetCache = {}; resetBasis = basis; }
+                var c = resetCache[e.reset];
                     if (!c || c <= now) {
                         c = R.nextReset(def.when, now);
                         resetCache[e.reset] = c;
@@ -97,6 +100,8 @@
         // The header drops fractional seconds, so add half a second on average.
         return date + 500 + age * 1000 + rtt / 2;
     }
+
+    var clockBasis = function () { return 'device'; };
 
     var api = { add: addEvent, EVENTS: EVENTS, upcoming: upcoming, remaining: remaining, serverSample: serverSample };
     function addEvent(e) {
@@ -137,6 +142,12 @@
         "#bqRailBtcCard.bqc-center #homeOddsLinkRow #homeOddsLink{order:1;margin-left:auto;}" +
         "#bqRailBtcCard.bqc-center #homeOddsLinkRow .bqc-list{order:2;flex-direction:row;align-items:center;gap:6px;flex-wrap:wrap;padding-top:3px;}" +
         "#bqRailBtcCard.bqc-center #homeOddsLinkRow .bqc-item{white-space:nowrap;padding:2px 8px;border-radius:999px;}" +
+        "@media(min-width:1280px){" +
+        "html:not(.bq-rails-off) #home:not(.bq-rails-off) #bqRailRight{overflow-y:auto;}" +
+        "html:not(.bq-rails-off) #home:not(.bq-rails-off) #bqRailRight>*{flex-shrink:0;}" +
+        "html:not(.bq-rails-off) #home:not(.bq-rails-off) #bqRailRight>.bq-rail-fill{min-height:auto;}" +
+        "html:not(.bq-rails-off) #home:not(.bq-rails-off) #bqRailRight>.bq-rail-fill #bqRailTop{flex:0 0 auto;overflow:visible;}" +
+        "}" +
         "@media(max-width:640px){#bqRailBtcCard.bqc-center #homeOddsLinkRow .bqc-clocks{flex-basis:100%;font-size:.7rem;gap:2px 10px;}#bqRailBtcCard.bqc-center #homeOddsLinkRow #homeOddsLink{margin-left:0;}#bqRailBtcCard.bqc-center #homeOddsLinkRow .bqc-list{justify-content:flex-start;flex-wrap:nowrap;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:thin;padding:3px 1px 4px;-webkit-overflow-scrolling:touch;}#bqRailBtcCard.bqc-center #homeOddsLinkRow .bqc-item{flex:0 0 auto;}}";
 
     function start() {
@@ -214,8 +225,56 @@
                 card.classList.add('bqc-center');
             }
             paintMobileBtc();
+            fitRail();
         }
-        place();
+
+        // The signed-in Invite pill is fixed on the right edge, over the right rail.
+        // Keep the rail's cards at full height (CSS above) and add bottom room so the
+        // rail can scroll every card, including the clocks and the Timelines link,
+        // clear of the pill.
+        var fitQueued = false;
+        function visibleBox(el) {
+            if (!el) return null;
+            var r = el.getBoundingClientRect();
+            if (!r.width || !r.height) return null;
+            var cs = root.getComputedStyle(el);
+            if (cs.visibility === 'hidden' || cs.display === 'none') return null;
+            return r;
+        }
+        function inviteBox() {
+            var pill = visibleBox(doc.getElementById('invitePill'));
+            if (pill) return pill;
+            return visibleBox(doc.getElementById('inviteGuestPill'));
+        }
+        function fitRail() {
+            if (!right) return;
+            var rr = right.getBoundingClientRect();
+            var inRail = card && card.parentNode === right && rr.width > 0 && rr.height > 0;
+            var pad = 0;
+            if (inRail) {
+                var ib = inviteBox();
+                if (ib && ib.left < rr.right && ib.right > rr.left && ib.top < rr.bottom && ib.bottom > rr.top) {
+                    pad = Math.ceil(rr.bottom - ib.top + 12);
+                }
+            }
+            var want = pad ? pad + 'px' : '';
+            if (right.style.paddingBottom !== want) right.style.paddingBottom = want;
+        }
+        function queueFit() {
+            if (fitQueued) return;
+            fitQueued = true;
+            root.requestAnimationFrame(function () { fitQueued = false; fitRail(); });
+        }
+        root.addEventListener('resize', queueFit);
+        if (root.MutationObserver) {
+            var fitObs = new root.MutationObserver(queueFit);
+            var ic = doc.getElementById('inviteCard');
+            if (ic) fitObs.observe(ic, { attributes: true, attributeFilter: ['data-state', 'data-show', 'style', 'hidden'] });
+            var gp = doc.getElementById('inviteGuestPill');
+            if (gp) fitObs.observe(gp, { attributes: true, attributeFilter: ['hidden', 'style'] });
+            fitObs.observe(doc.body, { attributes: true, attributeFilter: ['class'] });
+            if (right) fitObs.observe(right, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'data-active'] });
+        }
         root.addEventListener('resize', place);
         if (root.MutationObserver) {
             var observer = new root.MutationObserver(place);
@@ -233,6 +292,7 @@
         } catch (e) {}
 
         var state = 'pending', offset = 0, timer = null, lastMinute = -1, nodes = {};
+        clockBasis = function () { return state === 'synced' ? 'server' : 'device'; };
 
         function setText(el, text) { if (el.textContent !== text) el.textContent = text; }
 

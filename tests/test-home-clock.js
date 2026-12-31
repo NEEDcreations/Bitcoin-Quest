@@ -28,8 +28,8 @@ function element(tag) {
   return e;
 }
 
-async function boot(mode) {
-  let device = ms('2026-12-31T20:00:00Z'); // device clock is deliberately wrong
+async function boot(mode, deviceIso) {
+  let device = ms(deviceIso || '2026-12-31T20:00:00Z'); // device clock is deliberately wrong
   const server = ms('2026-12-31T22:00:00Z');
   let timers = [], nextTimer = 1, calls = [];
   class FakeDate extends Date {
@@ -59,6 +59,9 @@ async function boot(mode) {
       calls.push({ url, init });
       if (mode === 'fail') return Promise.reject(new Error('offline'));
       if (mode === 'hang') return new Promise(() => {});
+      if (mode === 'slow') return new Promise(resolve => setTimeout(() => resolve({
+        ok: true, headers: { get(k) { return k === 'Date' ? new Date(server).toUTCString() : null; } }
+      }), 40));
       return Promise.resolve({
         ok: true,
         headers: { get(k) { return k === 'Date' ? (mode === 'missing' ? null : new Date(server).toUTCString()) : null; } }
@@ -85,7 +88,7 @@ async function boot(mode) {
   await test('both homepage copies load the deferred clock and hosting serves it', () => {
     const html = read('index.html');
     assert.strictEqual(html, read('404.html'));
-    assert.ok(html.includes('<script src="/home-clock.js?v=20261231_v2958" defer><\/script>'));
+    assert.ok(html.includes('<script src="/home-clock.js?v=20261231_v2959" defer><\/script>'));
     assert.ok(html.indexOf('/reset-reminders.js?') < html.indexOf('/home-clock.js?'));
     assert.ok(read('scripts/hosting-allowlist.txt').split('\n').includes('home-clock.js'));
     new vm.Script(read('home-clock.js'));
@@ -168,6 +171,19 @@ async function boot(mode) {
       assert.ok(b.get('bqLocalTime').textContent.length > 0);
     });
   }
+
+  await test('a device clock that runs ahead does not skip the next reset after sync', async () => {
+    // Server is 22:00 UTC Dec 31. Device is 6h ahead, past the Jan 1 00:00 UTC monthly XP reset.
+    const b = await boot('slow', '2027-01-01T04:00:00Z');
+    const before = [...b.get('bqHomeCountdowns').children].map(e => e.getAttribute('data-event'));
+    assert.ok(!before.includes('monthly-xp'), 'device time is past the monthly reset: ' + before.join(','));
+    await new Promise(resolve => setTimeout(resolve, 120));
+    assert.strictEqual(b.get('bqServerTime').textContent, '5:00:00 PM ET');
+    const after = [...b.get('bqHomeCountdowns').children].map(e => e.getAttribute('data-event'));
+    assert.ok(after.includes('monthly-xp'), 'monthly reset is back after server sync: ' + after.join(','));
+    const monthly = [...b.get('bqHomeCountdowns').children].find(e => e.getAttribute('data-event') === 'monthly-xp');
+    assert.ok(/Monthly XP reset in 1h 59m|Monthly XP reset in 2h 0m/.test(monthly.textContent), monthly.textContent);
+  });
 
   await test('countdown formatting', () => {
     assert.strictEqual(C.remaining(0), '0s');
