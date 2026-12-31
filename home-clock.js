@@ -18,7 +18,7 @@
             return { label: "Satoshi's Favor ends", at: end + (Number(s.bonusMinutes) || 0) * 60000 };
         } },
         // Appears automatically once the New Year's gift script is part of the site.
-        { id: 'ny-gift', provider: function (w) {
+        { id: 'ny-gift', pinned: true, provider: function (w) {
             var g = w.bqNyPeerGift;
             if (!g || typeof g.ENDS_AT_MS !== 'number') return null;
             return { label: "New Year's gift ends " + etDate(g.ENDS_AT_MS), at: g.ENDS_AT_MS };
@@ -194,10 +194,16 @@
         var right = doc.getElementById('bqRailRight');
         var anchor = doc.getElementById('bqBitcoinCardHome');
         var railAnchor = doc.getElementById('bqRailAd');
-        function paintMobileBtc() {
-            if (!card || !card.classList.contains('bqc-center')) return;
+        function paintBtc() {
+            if (!card) return;
             var d = root._btcData || {};
             var height = Number(d.height) || 0, price = Number(d.price) || 0;
+            if (height > 0 || price > 0) {
+                try {
+                    if (height > 0) root.localStorage.setItem('btc_last_height', String(height));
+                    if (price > 0) root.localStorage.setItem('btc_last_price', String(price));
+                } catch (e) {}
+            }
             if (!height || !price) {
                 try {
                     if (!height) height = parseInt(root.localStorage.getItem('btc_last_height'), 10) || 0;
@@ -230,7 +236,7 @@
                 if (card.parentNode !== anchor.parentNode) anchor.parentNode.insertBefore(card, anchor);
                 card.classList.add('bqc-center');
             }
-            paintMobileBtc();
+            paintBtc();
             fitRail();
         }
 
@@ -349,6 +355,8 @@
             var homeEl = doc.getElementById('home');
             if (homeEl) observer.observe(homeEl, filter);
         }
+        doc.addEventListener('bq:btc-data', paintBtc);
+        place();
 
         var opts = { hour: 'numeric', minute: '2-digit', second: '2-digit' };
         var serverFmt = null, localFmt = null;
@@ -363,7 +371,7 @@
         function setText(el, text) { if (el.textContent !== text) el.textContent = text; }
 
         render = function () {
-            paintMobileBtc();
+            paintBtc();
             var device = Date.now();
             var now = state === 'synced' ? device + offset : device;
             var minute = Math.floor(device / 60000);

@@ -18,7 +18,7 @@ const ms = Date.parse;
 function element(tag) {
   const e = {
     tagName: tag, children: [], attrs: {}, style: {}, title: '', hidden: false, scrollLeft: 0, _text: '',
-    classList: { add(c) { this[c] = true; } },
+    classList: { add(c) { this[c] = true; }, remove(c) { delete this[c]; }, contains(c) { return !!this[c]; } },
     appendChild(c) { this.children.push(c); c.parent = this; return c; },
     setAttribute(k, v) { this.attrs[k] = String(v); },
     getAttribute(k) { return this.attrs[k] == null ? null : this.attrs[k]; },
@@ -88,7 +88,7 @@ async function boot(mode, deviceIso) {
   await test('both homepage copies load the deferred clock and hosting serves it', () => {
     const html = read('index.html');
     assert.strictEqual(html, read('404.html'));
-    assert.ok(html.includes('<script src="/home-clock.js?v=20261231_v2960" defer><\/script>'));
+    assert.ok(html.includes('<script src="/home-clock.js?v=20261231_v2961" defer><\/script>'));
     assert.ok(html.indexOf('/reset-reminders.js?') < html.indexOf('/home-clock.js?'));
     assert.ok(read('scripts/hosting-allowlist.txt').split('\n').includes('home-clock.js'));
     new vm.Script(read('home-clock.js'));
@@ -190,6 +190,71 @@ async function boot(mode, deviceIso) {
     assert.strictEqual(C.remaining(61000), '1m 1s');
     assert.strictEqual(C.remaining((7 * 60 + 12) * 60000), '7h 12m');
     assert.strictEqual(C.remaining(49 * 3600000), '2d 1h');
+  });
+
+
+  await test('New Years gift countdown stays visible while Favor and Monthly XP are both sooner', () => {
+    const freshCtx = { console, Intl, Date };
+    freshCtx.window = freshCtx;
+    vm.createContext(freshCtx);
+    vm.runInContext(read('home-clock.js'), freshCtx);
+    const F = freshCtx.bqHomeClock;
+    const now = ms('2026-12-31T22:50:00Z');
+    const w = {
+      ResetReminders: R,
+      _resolveFavorState: () => ({ favorActive: true, favorEndBaseMs: now + 50 * 60000, bonusMinutes: 0 }),
+      bqNyPeerGift: { ENDS_AT_MS: ms('2027-01-03T05:00:00Z') }
+    };
+    const items = F.upcoming(F.EVENTS, now, w);
+    assert.strictEqual(items.length, 4);
+    assert.ok(items.some(i => i.id === 'ny-gift'), 'ny-gift missing: ' + items.map(i => i.id).join(','));
+  });
+
+  await test('desktop Bitcoin card fills Price and Block from cache and live _btcData without waiting 30s', async () => {
+    let device = ms('2026-12-31T22:00:00Z');
+    const store = { btc_last_price: '49500', btc_last_height: '982500' };
+    const listeners = {};
+    const head = element('head'), body = element('body');
+    const card = element('section'); card.id = 'bqRailBtcCard';
+    const priceEl = element('strong'); priceEl.id = 'bqRailPrice'; priceEl.textContent = '—';
+    const blockEl = element('strong'); blockEl.id = 'bqRailBlock'; blockEl.textContent = '—';
+    const row = element('p'); row.id = 'homeOddsLinkRow';
+    card.appendChild(priceEl); card.appendChild(blockEl); card.appendChild(row);
+    body.appendChild(card);
+    function find(e, id) {
+      if (e.id === id) return e;
+      for (const c of e.children) { const f = find(c, id); if (f) return f; }
+      return null;
+    }
+    const document = {
+      readyState: 'complete', hidden: false, head, body,
+      documentElement: { classList: { contains() { return false; } } },
+      createElement: element,
+      createTextNode(t) { const e = element('#text'); e._text = t; return e; },
+      getElementById(id) { return find(body, id) || find(head, id); },
+      addEventListener(ev, fn) { (listeners[ev] = listeners[ev] || []).push(fn); }
+    };
+    const ctx = {
+      document, Date, Intl, console, ResetReminders: R, AbortController,
+      innerWidth: 1366,
+      localStorage: { getItem: k => store[k] || null, setItem: (k, v) => { store[k] = String(v); } },
+      addEventListener() {},
+      setTimeout() { return 1; },
+      clearTimeout() {},
+      fetch() { return Promise.resolve({ ok: true, headers: { get: k => k === 'Date' ? new Date(device).toUTCString() : null } }); }
+    };
+    ctx.window = ctx;
+    vm.createContext(ctx);
+    vm.runInContext(read('home-clock.js'), ctx);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.strictEqual(priceEl.textContent, '$49,500', 'desktop price stayed ' + priceEl.textContent);
+    assert.strictEqual(blockEl.textContent, '982,500', 'desktop block stayed ' + blockEl.textContent);
+    ctx._btcData = { price: 49612.4, height: 982530 };
+    (listeners['bq:btc-data'] || []).forEach(fn => fn());
+    assert.strictEqual(priceEl.textContent, '$49,612');
+    assert.strictEqual(blockEl.textContent, '982,530');
+    assert.strictEqual(store.btc_last_price, '49612.4');
+    assert.strictEqual(store.btc_last_height, '982530');
   });
 
   console.log(passed + ' passed, ' + failed + ' failed');
