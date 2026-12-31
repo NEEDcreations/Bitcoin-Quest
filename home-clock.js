@@ -265,6 +265,61 @@
             }
             var want = pad ? pad + 'px' : '';
             if (right.style.paddingBottom !== want) right.style.paddingBottom = want;
+            clearInviteBand(inRail ? inviteBox() : null);
+        }
+
+        // Bottom padding lets the rail scroll clear of the pill, but the first view can
+        // still have a card under it. Put a spacer in front of the first card that runs
+        // into the pill's band, so that card and everything after it start below the pill.
+        var gapEl = null;
+        function clearInviteBand(ib) {
+            if (!gapEl) {
+                gapEl = doc.getElementById('bqRailInviteGap');
+                if (!gapEl) {
+                    gapEl = doc.createElement('div');
+                    gapEl.id = 'bqRailInviteGap';
+                    gapEl.setAttribute('aria-hidden', 'true');
+                    gapEl.style.cssText = 'flex:0 0 auto;height:0;display:none;pointer-events:none';
+                }
+            }
+            var kids = [].slice.call(right.children).filter(function (el) { return el !== gapEl; });
+            var target = null, shift = 0;
+            if (ib && kids.length) {
+                var rr = right.getBoundingClientRect();
+                if (ib.left < rr.right && ib.right > rr.left) {
+                    var gap = parseFloat(root.getComputedStyle(right).rowGap) || 0;
+                    var cur = gapEl.parentNode === right && gapEl.style.display !== 'none' ? (gapEl.getBoundingClientRect().height + gap) : 0;
+                    var before = gapEl.parentNode === right ? gapEl.nextElementSibling : null;
+                    for (var i = 0; i < kids.length; i++) {
+                        var k = kids[i];
+                        var kr = k.getBoundingClientRect();
+                        if (!kr.height) continue;
+                        // Position this card would have with no spacer.
+                        var after = before && (k === before || !!(before.compareDocumentPosition(k) & 4));
+                        var natural = kr.top - (cur && after ? cur : 0);
+                        var naturalBottom = kr.bottom - (cur && after ? cur : 0);
+                        if (naturalBottom > ib.top - 6 && natural < ib.bottom + 6) {
+                            // Only push a card that starts inside or just above the band's top edge
+                            // and is not the Bitcoin card (never push the block height down).
+                            if (k !== card) {
+                                target = k;
+                                shift = Math.ceil(ib.bottom + 10 - natural);
+                            }
+                            break;
+                        }
+                    }
+                }
+            }
+            if (!target || shift <= 0) {
+                if (gapEl.parentNode) gapEl.parentNode.removeChild(gapEl);
+                gapEl.style.display = 'none';
+                return;
+            }
+            var gapPx = parseFloat(root.getComputedStyle(right).rowGap) || 0;
+            var h = Math.max(0, shift - gapPx);
+            if (gapEl.nextElementSibling !== target || gapEl.parentNode !== right) right.insertBefore(gapEl, target);
+            gapEl.style.display = 'block';
+            if (gapEl.style.height !== h + 'px') gapEl.style.height = h + 'px';
         }
         function queueFit() {
             if (fitQueued) return;
