@@ -1904,6 +1904,16 @@ function linkedProviderIds(user) {
     return ids;
 }
 
+// Exact provider-id match. ids is the Firebase providerData list, not a URL.
+function hasLinkedProviderId(ids, providerId) {
+    if (!ids || typeof ids.length !== 'number') return false;
+    var want = String(providerId || '');
+    for (var i = 0; i < ids.length; i++) {
+        if (ids[i] === want) return true;
+    }
+    return false;
+}
+
 function signOutWarningForAccount(user, profile) {
     if (!user) return null;
     if (user.isAnonymous) {
@@ -2132,7 +2142,7 @@ window.showReauthStep = function(user, purpose) {
         if (ids.indexOf('twitter.com') !== -1) buttons += '<button type="button" id="reauthX" style="width:100%;margin-bottom:8px;padding:12px;border-radius:10px;border:1px solid var(--border);background:var(--card-bg);color:var(--text);font-weight:700;cursor:pointer;font-family:inherit;">Continue with X</button>';
         if (ids.indexOf('github.com') !== -1) buttons += '<button type="button" id="reauthGitHub" style="width:100%;margin-bottom:8px;padding:12px;border-radius:10px;border:1px solid var(--border);background:var(--card-bg);color:var(--text);font-weight:700;cursor:pointer;font-family:inherit;">Continue with GitHub</button>';
         if (ids.indexOf('facebook.com') !== -1) buttons += '<button type="button" id="reauthFacebook" style="width:100%;margin-bottom:8px;padding:12px;border-radius:10px;border:1px solid var(--border);background:var(--card-bg);color:var(--text);font-weight:700;cursor:pointer;font-family:inherit;">Continue with Facebook</button>';
-        if (ids.indexOf('apple.com') !== -1) buttons += '<button type="button" id="reauthApple" style="width:100%;margin-bottom:8px;padding:12px;border-radius:10px;border:1px solid var(--border);background:var(--card-bg);color:var(--text);font-weight:700;cursor:pointer;font-family:inherit;">Continue with Apple</button>';
+        if (hasLinkedProviderId(ids, 'apple.com')) buttons += '<button type="button" id="reauthApple" style="width:100%;margin-bottom:8px;padding:12px;border-radius:10px;border:1px solid var(--border);background:var(--card-bg);color:var(--text);font-weight:700;cursor:pointer;font-family:inherit;">Continue with Apple</button>';
         if (ids.indexOf('password') !== -1) {
             buttons += '<label for="reauthPassword" style="display:block;font-size:0.75rem;color:var(--text-faint);margin:8px 0 6px;">Password</label>';
             buttons += '<input id="reauthPassword" type="password" autocomplete="current-password" style="width:100%;padding:12px;margin-bottom:8px;box-sizing:border-box;border-radius:10px;border:1px solid var(--border);background:var(--input-bg);color:var(--text);font-family:inherit;">';
