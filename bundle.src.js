@@ -12262,7 +12262,17 @@ function forumTopicContinueLink(p) {
         name = slug ? (slug.charAt(0).toUpperCase() + slug.slice(1)) : 'this topic';
     }
     name = name.replace(/\s+/g, ' ').trim();
-    return '<a href="' + fEsc(href) + '" style="display:block;margin:0 0 12px;max-width:100%;color:var(--accent);font-size:0.9rem;font-weight:800;line-height:1.35;text-decoration:none;white-space:normal;overflow-wrap:anywhere;">' + fEsc(forumContinueLabel(name)) + '</a>';
+    // A plain hash-link click adds a history entry with no state, and the
+    // popstate exit guard then sends the player Home. Open the topic in-app
+    // instead, the same way the chat "the topic" link does.
+    var openArgs = "'" + (channel || href.split('/')[1] || '') + "','" + (post || href.split('/')[2] || '') + "'";
+    var hrefAnchor = href.split('/');
+    if (hrefAnchor.length >= 5 && /^\d+$/.test(hrefAnchor[3]) && /^[a-z0-9]{8}$/.test(hrefAnchor[4])) {
+        openArgs += ",'" + hrefAnchor[3] + "','" + hrefAnchor[4] + "'";
+    }
+    var openCall = "event.preventDefault();if(typeof window.bqOpenTopicPost==='function'){window.bqOpenTopicPost(" + openArgs + ");}"
+        + "else if(window.location){window.location.hash='" + href.slice(1) + "';}";
+    return '<a href="' + fEsc(href) + '" onclick="' + openCall + '" style="display:block;margin:0 0 12px;max-width:100%;color:var(--accent);font-size:0.9rem;font-weight:800;line-height:1.35;text-decoration:none;white-space:normal;overflow-wrap:anywhere;">' + fEsc(forumContinueLabel(name)) + '</a>';
 }
 
 // ---- View Post ----
@@ -30778,8 +30788,11 @@ window.nachoQuizAnswer = function(btn) {
                 window.leaveTimechainTV(_popPage);
             }
 
-            // GUARD STATE: user tried to leave the app — push them back to home
-            if (!e.state || state.guard) {
+            // GUARD STATE: user tried to leave the app — push them back to home.
+            // A plain <a href="#..."> click also lands on an entry with no state.
+            // That is in-app navigation, not an exit, so route its hash instead of
+            // sending the player Home (topic and Pleb Talk links were landing Home).
+            if (state.guard || (!e.state && !hash)) {
                 // Re-establish the guard so it works again next time
                 history.replaceState({ guard: true }, '', window.location.pathname);
                 history.pushState({ home: true }, '', window.location.pathname);
@@ -30976,6 +30989,20 @@ window.nachoQuizAnswer = function(btn) {
                     if (el) { clearInterval(_mbInt1); el.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
                     if (++_mbTries1 > 30) clearInterval(_mbInt1);
                 }, 300);
+                return;
+            }
+
+            // Topic conversation deep links (#topic/ch/post[/i/h] or #topic=ch&post=...).
+            // hashchange routes these, but a null-state popstate used to skip them.
+            var _topicPop = hash && (hash.match(/^topic=([A-Za-z0-9_-]+)&post=([A-Za-z0-9_-]+)&i=(\d+)&h=([a-z0-9]{8})$/)
+                || hash.match(/^topic\/([A-Za-z0-9_-]+)\/([A-Za-z0-9_-]+)\/(\d+)\/([a-z0-9]{8})$/)
+                || hash.match(/^topic=([A-Za-z0-9_-]+)&post=([A-Za-z0-9_-]+)$/)
+                || hash.match(/^topic\/([A-Za-z0-9_-]+)\/([A-Za-z0-9_-]+)$/));
+            if (_topicPop) {
+                if (typeof CHANNELS !== 'undefined' && !CHANNELS[_topicPop[1]]) return;
+                if (typeof window.bqOpenTopicPost === 'function') {
+                    window.bqOpenTopicPost(_topicPop[1], _topicPop[2], _topicPop[3], _topicPop[4]);
+                }
                 return;
             }
 
