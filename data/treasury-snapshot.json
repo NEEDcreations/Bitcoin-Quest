@@ -1,0 +1,28 @@
+{
+  "updated": "2026-12-31T22:30:00Z",
+  "totalHoldings": 1283317,
+  "totalValueUsd": 63566184426,
+  "companies": [
+    {
+      "name": "Strategy",
+      "total_holdings": 855000
+    },
+    {
+      "name": "Strive",
+      "total_holdings": 44309
+    },
+    {
+      "name": "Twenty One Capital",
+      "total_holdings": 44035
+    },
+    {
+      "name": "Metaplanet",
+      "total_holdings": 44000
+    },
+    {
+      "name": "Bitcoin Standard Treasury Company",
+      "total_holdings": 30021
+    }
+  ],
+  "source": "CoinGecko public_treasury/bitcoin (verified 2026-12-31)"
+}

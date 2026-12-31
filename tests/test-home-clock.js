@@ -88,7 +88,7 @@ async function boot(mode, deviceIso) {
   await test('both homepage copies load the deferred clock and hosting serves it', () => {
     const html = read('index.html');
     assert.strictEqual(html, read('404.html'));
-    assert.ok(html.includes('<script src="/home-clock.js?v=20261231_v2960" defer><\/script>'));
+    assert.ok(html.includes('<script src="/home-clock.js?v=20261231_v2962" defer><\/script>'));
     assert.ok(html.indexOf('/reset-reminders.js?') < html.indexOf('/home-clock.js?'));
     assert.ok(read('scripts/hosting-allowlist.txt').split('\n').includes('home-clock.js'));
     new vm.Script(read('home-clock.js'));
