@@ -533,7 +533,17 @@ function forumTopicContinueLink(p) {
         name = slug ? (slug.charAt(0).toUpperCase() + slug.slice(1)) : 'this topic';
     }
     name = name.replace(/\s+/g, ' ').trim();
-    return '<a href="' + fEsc(href) + '" style="display:block;margin:0 0 12px;max-width:100%;color:var(--accent);font-size:0.9rem;font-weight:800;line-height:1.35;text-decoration:none;white-space:normal;overflow-wrap:anywhere;">' + fEsc(forumContinueLabel(name)) + '</a>';
+    // A plain hash-link click adds a history entry with no state, and the
+    // popstate exit guard then sends the player Home. Open the topic in-app
+    // instead, the same way the chat "the topic" link does.
+    var openArgs = "'" + (channel || href.split('/')[1] || '') + "','" + (post || href.split('/')[2] || '') + "'";
+    var hrefAnchor = href.split('/');
+    if (hrefAnchor.length >= 5 && /^\d+$/.test(hrefAnchor[3]) && /^[a-z0-9]{8}$/.test(hrefAnchor[4])) {
+        openArgs += ",'" + hrefAnchor[3] + "','" + hrefAnchor[4] + "'";
+    }
+    var openCall = "event.preventDefault();if(typeof window.bqOpenTopicPost==='function'){window.bqOpenTopicPost(" + openArgs + ");}"
+        + "else if(window.location){window.location.hash='" + href.slice(1) + "';}";
+    return '<a href="' + fEsc(href) + '" onclick="' + openCall + '" style="display:block;margin:0 0 12px;max-width:100%;color:var(--accent);font-size:0.9rem;font-weight:800;line-height:1.35;text-decoration:none;white-space:normal;overflow-wrap:anywhere;">' + fEsc(forumContinueLabel(name)) + '</a>';
 }
 
 // ---- View Post ----
