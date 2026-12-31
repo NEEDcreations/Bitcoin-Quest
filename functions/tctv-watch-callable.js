@@ -340,11 +340,30 @@ const tctvCh22Access = functionsV1.runWith({
     } catch (e) {
         access = ch22Gate.ch22AccessFromReadError();
     }
-    return { access: ch22Gate.ch22PublicAccess(access) };
+    // TCTV mini-player switch (Jan 3): premium_config/tctv_mini_player
+    // { premium_only: true|false }. Missing, unreadable or not a boolean =
+    // true (Premium only). Served here so no new function or service account
+    // is needed; guests may ask, the answer is not personal.
+    let miniPremiumOnly = true;
+    try {
+        miniPremiumOnly = miniPlayerPremiumOnlyFromSnap(await db.collection('premium_config').doc(MINI_PLAYER_DOC).get());
+    } catch (e) {
+        miniPremiumOnly = true;
+    }
+    return { access: ch22Gate.ch22PublicAccess(access), miniPlayerPremiumOnly: miniPremiumOnly };
 });
+
+const MINI_PLAYER_DOC = 'tctv_mini_player';
+
+function miniPlayerPremiumOnlyFromSnap(snap) {
+    if (!snap || !snap.exists) return true;
+    const d = snap.data() || {};
+    return d.premium_only === false ? false : true;
+}
 
 module.exports = {
     tctvWatchHeartbeat: tctvWatchHeartbeat,
     tctvCh22Access: tctvCh22Access,
+    miniPlayerPremiumOnlyFromSnap: miniPlayerPremiumOnlyFromSnap,
     tierCrossed: tierCrossed,
 };

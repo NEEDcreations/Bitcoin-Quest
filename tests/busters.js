@@ -1,3 +1,4 @@
+// Cache-buster pin. TCTV mini-player (Dec 30, 2026): SW btc-archive-v2940. tctv-watch.js and the new tctv-mini-player.js are 20261230_v2940; bundle.min.js stays 20261230_v2921 (bundle unchanged).
 // Cache-buster pin. Combined Jan 3 launch merged with gh-pages (Dec 30, 2026): SW btc-archive-v2921.
 // Cache-buster pin. Release B (Dec 24, 2026): SW btc-archive-v2897 (v2887 is release A). bundle.min.js, beats.js, features.registry.js, gifting.js, nacho-qa.js, quests.js, ranking.js and timechain-tv.js are 20261224_v2897.
 // Cache-buster pin. Staging batch #522 + #518 + #521 (Dec 17, 2026): SW btc-archive-v2871, bundle.min.js, gifting.js, notifications.js and ranking.js 20261218_v2868; desktop-rails.js and global-chat.js stay 20261217_v2866.
@@ -709,7 +710,7 @@ test('index.html and 404.html match, and the changed script busters moved', () =
     assert.ok(html.includes("fetch('/sw.js'"));
     assert.ok(!html.includes("const CACHE_NAME = 'btc-archive-v2279'"));
     var swVersion = read('sw.js').match(/CACHE_NAME\s*=\s*'btc-archive-(v\d+)'/);
-    assert.ok(html.includes('tctv-watch.js?v=20261230_v2902'));
+    assert.ok(html.includes('tctv-watch.js?v=20261230_v2940'));
     assert.ok(!html.includes('tctv-watch.js?v=20261203_v2791'));
     assert.ok(html.includes('tctv-ch22-catalog.js?v=20261230_ch22_r2'));
     assert.ok(html.includes('tctv-bq-originals-channel.js?v=20261230_ch22_r2'));

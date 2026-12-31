@@ -414,7 +414,7 @@ test('the page heartbeats only while playing and visible, and does not write the
     assert.ok(html.includes('startTctvDailyWatch()'));
     assert.ok(html.includes('#em-quick-actions { display:grid; gap:8px; grid-template-columns: repeat(7, minmax(0, 1fr)); }'));
     assert.strictEqual(html.includes('.em-quick-actions {'), false);
-    assert.ok(html.includes('tctv-watch.js?v=20261230_v2902'));
+    assert.ok(html.includes('tctv-watch.js?v=20261230_v2940'));
     assert.ok(!html.includes('tctv-watch.js?v=20261203_v2791'));
     assert.ok(html.includes('tctv-originals.js?v=20261230_ch22_r2'));
     assert.ok(html.includes('tctv-originals-player.js?v=20261128_v2744'));
@@ -1358,6 +1358,86 @@ test('a heartbeat request that never settles does not block later heartbeats for
     page.run(1000);
     page.run(60000);
     assert.strictEqual(page.calls.length, 2, 'the stuck request is abandoned after 40s');
+});
+
+// ---- Mini-player (Jan 3): the docked player reuses this same heartbeat ----
+function hbCount(page) {
+    return page.calls.filter(function (c) { return c.name === 'tctvWatchHeartbeat'; }).length;
+}
+function miniPage(extra) {
+    return bootReady(Object.assign({
+        now: T0,
+        active: false,
+        snap: { data: { day: '2026-10-22', seconds: 120, lastCreditMs: T0, awardedDay: '' } }
+    }, extra || {}));
+}
+
+test('mini-player: off the TV screen with no mini-player, no heartbeat (unchanged)', () => {
+    const page = miniPage();
+    page.setNow(T0 + 1000);
+    page.run(1000);
+    page.run(60000);
+    assert.strictEqual(hbCount(page), 0);
+    assert.strictEqual(page.armed(60000), 0);
+});
+
+test('mini-player: docked mini-player keeps the same heartbeat going', () => {
+    const page = miniPage();
+    page.window._tctvMiniPlayerActive = true;
+    page.setNow(T0 + 1000);
+    page.run(1000);
+    page.run(60000);
+    const first = hbCount(page);
+    assert.ok(first >= 1, 'heartbeat starts for the docked player');
+    assert.strictEqual(page.armed(60000), 1, 'exactly one heartbeat timer');
+    page.setNow(T0 + 61000);
+    page.run(60000);
+    assert.strictEqual(hbCount(page), first + 1, 'one heartbeat per minute, not more');
+});
+
+test('mini-player: main player and mini flag together never double the heartbeat', () => {
+    const page = miniPage({ active: true });
+    page.window._tctvMiniPlayerActive = true;
+    page.setNow(T0 + 1000);
+    page.run(1000);
+    page.run(60000);
+    const first = hbCount(page);
+    assert.strictEqual(page.armed(60000), 1, 'still one heartbeat timer');
+    page.setNow(T0 + 61000);
+    page.run(60000);
+    assert.strictEqual(hbCount(page), first + 1);
+    const full = miniPage({ active: true });
+    full.setNow(T0 + 1000);
+    full.run(60000);
+    full.run(1000);
+    assert.strictEqual(hbCount(full), first, 'same count as the full player alone');
+});
+
+test('mini-player: muted mini-player earns nothing, hidden tab stops the heartbeat', () => {
+    const muted = miniPage({ muted: true });
+    muted.window._tctvMiniPlayerActive = true;
+    muted.setNow(T0 + 1000);
+    muted.run(1000);
+    muted.run(60000);
+    assert.strictEqual(hbCount(muted), 0, 'muted = no credit');
+    const hidden = miniPage({ visibility: 'hidden' });
+    hidden.window._tctvMiniPlayerActive = true;
+    hidden.setNow(T0 + 1000);
+    hidden.run(1000);
+    hidden.run(60000);
+    assert.strictEqual(hbCount(hidden), 0, 'hidden tab = no heartbeat');
+});
+
+test('mini-player: heartbeat stops once the mini-player closes', () => {
+    const page = miniPage();
+    page.window._tctvMiniPlayerActive = true;
+    page.setNow(T0 + 1000);
+    page.run(1000);
+    assert.strictEqual(page.armed(60000), 1);
+    page.window._tctvMiniPlayerActive = false;
+    page.setNow(T0 + 2000);
+    page.run(1000);
+    assert.strictEqual(page.armed(60000), 0);
 });
 
 console.log('\n' + passed + ' passed, ' + failed + ' failed');

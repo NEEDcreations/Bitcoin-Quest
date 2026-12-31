@@ -304,7 +304,10 @@
     }
 
     function onTv() {
-        return window._tctvActive === true && !!document.getElementById('tctv-video-container');
+        if (window._tctvActive === true && !!document.getElementById('tctv-video-container')) return true;
+        // Mini-player (Jan 3): the same player, docked after leaving TCTV, keeps
+        // the same heartbeat under the same rules. One monitor, one timer.
+        return window._tctvMiniPlayerActive === true && !!document.getElementById('tctv-video-container');
     }
 
     // Channel 22 (BQ Originals) is Premium only. Never start or send a
