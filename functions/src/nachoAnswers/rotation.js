@@ -37,16 +37,25 @@ function fillName(text, config) {
     return String(text || '').split('{personalNachoName}').join((config && config.personalNachoName) || 'Pocket Nacho');
 }
 
-async function postDaily(db, admin, config, now) {
+async function postDaily(db, admin, config, now, opts) {
     const t = now || Date.now();
     if (!config || config.enabled !== true || config.rotationEnabled !== true) return { posted: false, reason: 'off' };
     const q = pickQuestion(config, t);
     if (!q) return { posted: false, reason: 'none' };
     const day = brain.nyDate(t);
     const ref = db.collection('global_chat').doc('nacho-rotation-' + day);
+    const text = fillName(q.text, config).slice(0, 500);
+    // Global chat is visible to Kids and teens.
+    const o = opts || {};
+    const providerMod = require('./provider');
+    const ok = await providerMod.strictGuard(providerMod.providerFor(config, o), text, {
+        question: 'Daily discussion question for everyone in Global chat, including Kids and teens.',
+        kids: true, enabled: config.aiEnabled === true, path: 'rotation',
+    });
+    if (!ok) return { posted: false, reason: 'guard' };
     try {
         await ref.create({
-            uid: 'nacho-bot', name: '🦌 Nacho', text: fillName(q.text, config).slice(0, 500),
+            uid: 'nacho-bot', name: '🦌 Nacho', text: text,
             isNachoAuto: false, nachoRotation: true, rotationN: q.n,
             ts: admin.firestore.FieldValue.serverTimestamp(),
         });

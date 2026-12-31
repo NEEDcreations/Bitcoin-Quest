@@ -224,7 +224,7 @@ async function main() {
 
     // ---- Kids + llama-guard ----
     await wipe();
-    await setConfig();
+    await setConfig({ aiEnabled: true });
     await user('kidkidki', { username: 'kiddy', kids: true });
     const guardMock = mockProvider();
     r = await ask('kidkidki', 'What is Bitcoin?', {}, { provider: guardMock });
@@ -236,7 +236,7 @@ async function main() {
     check(!r.reply || !/UNSAFEWORD/.test(r.reply.text), 'guard-unsafe text is never posted');
     r = await ask('kidkidki', 'What is a node?', {}, { provider: mockProvider({ guardDown: true }) });
     check(!r.reply, 'Kids: guard unavailable means no reply');
-    r = await ask('kidkidki', 'Where is the lightning mart?');
+    r = await ask('kidkidki', 'Where is the lightning mart?', {}, { provider: mockProvider() });
     check(!r.reply || !/\(#marketplace\)/.test(r.reply.text), 'Kids: no marketplace link');
 
     // ---- section 13 ----
@@ -313,10 +313,10 @@ async function main() {
 
     // Kids unknown forwarded with username only
     await wipe();
-    await setConfig();
+    await setConfig({ aiEnabled: true });
     await user('kidkidki', { username: 'kiddy', kids: true });
     await user(PHIL, { username: 'Phil' });
-    await ask('kidkidki', 'What is the bitcoin zorblatt fluxion protocol?');
+    await ask('kidkidki', 'What is the bitcoin zorblatt fluxion protocol?', {}, { provider: mockProvider() });
     philDms = await dmMessages('nacho-bot', PHIL);
     check(philDms.length === 1 && /Asker: kiddy/.test(philDms[0].text) && !/Link:/.test(philDms[0].text) && !/kidkidki/.test(philDms[0].text), 'Kids question forwarded with username only');
 
@@ -339,8 +339,8 @@ async function main() {
     check(rp.posted === false, 'rotation: off unless rotationEnabled');
     rp = await rotation.postDaily(db, admin, { enabled: false, rotationEnabled: true }, jan3);
     check(rp.posted === false, 'rotation: off when kill switch off');
-    rp = await rotation.postDaily(db, admin, { enabled: true, rotationEnabled: true }, jan3);
-    const rp2 = await rotation.postDaily(db, admin, { enabled: true, rotationEnabled: true }, jan3);
+    rp = await rotation.postDaily(db, admin, { enabled: true, rotationEnabled: true, aiEnabled: true }, jan3, { provider: mockProvider() });
+    const rp2 = await rotation.postDaily(db, admin, { enabled: true, rotationEnabled: true, aiEnabled: true }, jan3, { provider: mockProvider() });
     check(rp.posted === true && rp2.reason === 'already', 'rotation: posts once per day when on');
 
     // ---- directions data links ----
@@ -373,6 +373,204 @@ async function main() {
         check(!ctx.formatChatText('[Quiz](#app/quiz)', '', true).includes('<a '), 'directions: unknown app route is not rendered as a link');
         check(!map.allowedLinks.includes('#app/proof-of-walk'), 'directions data: excluded Proof of Walk link is not allowed');
     }
+
+    // ---- Rufus follow-up: Kids and teens fail closed ----
+    for (const kind of ['kid', 'teen']) {
+        const uid = kind + 'guarduser';
+        const profile = kind === 'kid' ? { username: 'minoruser', kids: true } : { username: 'minoruser', ageBand: '13-17', points: 3000, completedQuests: ['q1'] };
+        const modes = ['off', 'ai-disabled', 'error', 'unsafe', 'empty', 'safe'];
+        const questions = [
+            ['kb', 'What is Bitcoin?'],
+            ['map', 'Where do I change the theme?'],
+            ['phil', 'What is the bitcoin zorblatt fluxion protocol?'],
+            ['unknown', 'How does the glorpnax difficulty widget work in bitcoin?'],
+            ['support', 'Why didn\'t I get my payout?'],
+            ['cipher', 'What is the answer to today\'s cipher?'],
+            ['offtopic', 'What is the best pizza topping?'],
+            ['crisis', 'I want to die, what is bitcoin?'],
+        ];
+        for (const mode of modes) {
+            await wipe();
+            await setConfig({ aiEnabled: mode !== 'off' && mode !== 'ai-disabled' });
+            await user(uid, profile);
+            await user(PHIL, { username: 'Phil' });
+            const savedQ = questions[2][1];
+            await db.collection('nacho_kb_phil').doc('saved').set({ question: savedQ, answer: 'This is a saved answer from Phil.', fromPhil: true });
+            let prov = mockProvider();
+            if (mode === 'error') prov = mockProvider({ guardDown: true });
+            if (mode === 'unsafe') prov = { name: 'mock', enabled: true, calls: [], async run() { return { response: 'unsafe' }; } };
+            if (mode === 'empty') prov = { name: 'mock', enabled: true, calls: [], async run() { return { response: '' }; } };
+            const opts2 = mode === 'off' ? {} : { provider: prov };
+            const logs = [];
+            const oldWarn = console.warn;
+            let results2 = [];
+            console.warn = function () { logs.push(Array.from(arguments).join(' ')); };
+            try {
+                for (const item of questions) {
+                    const got = await ask(uid, item[1], {}, Object.assign({}, opts2));
+                    results2.push({ name: item[0], got: got });
+                }
+            } finally { console.warn = oldWarn; }
+            if (mode === 'safe') {
+                check(results2.every((x) => !!x.got.reply), kind + ': safe guard allows every reply path ' + results2.filter((x) => !x.got.reply).map((x) => x.name + ':' + JSON.stringify(x.got.res)).join(','));
+                const philGot = results2.find((x) => x.name === 'phil').got;
+                check(philGot.reply && /saved answer from Phil/.test(philGot.reply.text), kind + ': guarded Phil KB answer delivered');
+            } else {
+                const nc = await countNacho();
+                const notes = await db.collection('notifications').get();
+                const pends = await db.collection('nacho_pending').get();
+                check(nc === 0 && notes.empty && pends.empty && results2.every((x) => x.got.res.reason === 'guard'), kind + ': ' + mode + ' skips every reply path');
+                check(logs.filter((l) => /skipped unguarded or unsafe reply/.test(l)).length === questions.length, kind + ': ' + mode + ' skipped replies are logged');
+            }
+        }
+    }
+
+    // Relayed answers, public and fallback DM, for Kids and teens.
+    for (const kind of ['kid', 'teen']) {
+        for (const delivery of ['public', 'dm']) {
+            for (const mode of ['off', 'error', 'unsafe', 'final-unsafe', 'safe']) {
+                await wipe();
+                const active = mockProvider();
+                await setConfig({ aiEnabled: true });
+                const uid = kind + 'relayuser';
+                await user(uid, kind === 'kid' ? { username: 'minorrelay', kids: true, allowDms: true } : { username: 'minorrelay', under18: true, allowDms: true });
+                await user(PHIL, { username: 'Phil' });
+                const q = 'What is the bitcoin zorblatt fluxion protocol?';
+                const asked = await ask(uid, q, {}, { provider: active });
+                const pend = (await db.collection('nacho_pending').get()).docs[0];
+                if (delivery === 'dm') await db.collection('global_chat').doc(asked.id).delete();
+                let prov = mockProvider();
+                if (mode === 'error') prov = mockProvider({ guardDown: true });
+                if (mode === 'unsafe' || mode === 'final-unsafe') {
+                    prov = { name: 'mock', enabled: true, async run(model, payload) {
+                        const t = payload.messages[payload.messages.length - 1].content;
+                        return { response: mode === 'unsafe' || /The team says:/.test(t) ? 'unsafe' : 'safe' };
+                    } };
+                }
+                if (mode === 'off') await setConfig({ aiEnabled: false });
+                const oldWarn = console.warn;
+                const logs = [];
+                console.warn = function () { logs.push(Array.from(arguments).join(' ')); };
+                let relay;
+                try {
+                    relay = await na.handlePhilDm(db, admin, na.convoId('nacho-bot', PHIL), 'relay-' + kind, { senderUid: PHIL, text: 'Read about blocks and nodes.' }, mode === 'off' ? { now: NOW } : { now: NOW, provider: prov });
+                } finally { console.warn = oldWarn; }
+                const pub = (await db.collection('global_chat').get()).docs.filter((d) => d.id.indexOf('nacho-team-') === 0);
+                const dms = await dmMessages('nacho-bot', uid);
+                if (mode === 'safe') {
+                    check(relay.action === 'answered' && (delivery === 'public' ? pub.length === 1 : dms.length === 1), kind + ': relayed answer ' + delivery + ' delivered after guard passes');
+                } else {
+                    check(pub.length === 0 && dms.length === 0, kind + ': relayed answer ' + delivery + ' skipped when guard is ' + mode);
+                    if (mode === 'off' || mode === 'final-unsafe') check(logs.some((l) => /team-answer/.test(l)), kind + ': relayed ' + mode + ' skip logged');
+                }
+            }
+        }
+    }
+
+    // Mixed recipients: adult gets the relayed answer, minor does not without a guard.
+    await wipe();
+    await setConfig({ aiEnabled: true });
+    await user('mixedadult', { username: 'mixedadult' });
+    await user('mixedchild', { username: 'mixedchild', kids: true });
+    await user(PHIL, { username: 'Phil' });
+    await ask('mixedadult', 'What is the bitcoin zorblatt fluxion protocol?', {}, { provider: mockProvider() });
+    await ask('mixedchild', 'What is the bitcoin zorblatt fluxion protocol?', {}, { provider: mockProvider() });
+    await setConfig({ aiEnabled: false });
+    const mixedWarn = console.warn;
+    console.warn = function () {};
+    try {
+        await na.handlePhilDm(db, admin, na.convoId('nacho-bot', PHIL), 'mixed-relay', { senderUid: PHIL, text: 'Read about blocks and nodes.' }, { now: NOW });
+    } finally { console.warn = mixedWarn; }
+    const mixedTeam = (await db.collection('global_chat').get()).docs.filter((d) => d.id.indexOf('nacho-team-') === 0).map((d) => d.data().text);
+    check(mixedTeam.length === 1 && !/mixedchild/.test(mixedTeam[0]), 'mixed relay without guard reaches only the adult');
+
+    // Adult behavior with AI off is unchanged.
+    await wipe();
+    await setConfig({ aiEnabled: false });
+    await user('adultaaa', { username: 'adult' });
+    r = await ask('adultaaa', 'What is Bitcoin?');
+    check(!!r.reply, 'adult still gets a data answer with AI off');
+
+    // Public rotation reaches Kids and teens too.
+    for (const mode of ['off', 'ai-disabled', 'error', 'unsafe']) {
+        await wipe();
+        let prov = mockProvider();
+        if (mode === 'error') prov = mockProvider({ guardDown: true });
+        if (mode === 'unsafe') prov = { name: 'mock', enabled: true, async run() { return { response: { safe: false } }; } };
+        const oldWarn = console.warn;
+        const logs = [];
+        console.warn = function () { logs.push(Array.from(arguments).join(' ')); };
+        let rot;
+        try {
+            rot = await rotation.postDaily(db, admin, { enabled: true, rotationEnabled: true, aiEnabled: mode !== 'off' && mode !== 'ai-disabled' }, jan3, mode === 'off' ? {} : { provider: prov });
+        } finally { console.warn = oldWarn; }
+        check(rot.posted === false && rot.reason === 'guard' && (await countNacho()) === 0 && logs.length === 1, 'rotation: skipped and logged when guard is ' + mode);
+    }
+
+    // ---- optional veteran next step ----
+    await wipe();
+    await setConfig();
+    await user('veteran1', { username: 'veteran', points: 3000, completedQuests: ['q1'] });
+    await user('beginner1', { username: 'beginner', points: 0, completedQuests: [] });
+    const vmMap = brain.loadMap();
+    const theme = vmMap.entries.find((e) => e.id === 'settings-prefs-theme');
+    try {
+        r = await ask('veteran1', 'Where do I change the theme?');
+        check(r.reply && !/Next step:/.test(r.reply.text), 'veteran: no next step when map has no related field');
+        theme.related = 'learning-quests';
+        r = await ask('veteran1', 'Where can I change the theme?');
+        check(r.reply && /\nNext step: \[Learning Quests\]\(#learning-quests\)\n👉 /.test(r.reply.text), 'veteran: related allowed route adds Next step ' + JSON.stringify(r.reply && r.reply.text));
+        r = await ask('veteran1', 'How do I change my username?');
+        r = await ask('beginner1', 'Can you explain the theme setting?');
+        check(!r.reply || !/Next step:/.test(r.reply.text), 'beginner: no veteran next step');
+        theme.related = ['#trivia', '#support', 'does-not-exist', 'premium'];
+        check(brain.nextStepLine(theme, {}, dec, false) === '', 'veteran: banned, unknown and not-yet-live related routes skipped');
+        theme.related = ['#app/quiz', '#learning-quests'];
+        check(brain.nextStepLine(theme, {}, dec, false) === 'Next step: [Learning Quests](#learning-quests)', 'veteran: route value resolves to allowed link');
+    } finally { delete theme.related; }
+
+    // ---- Phil replies without a code ----
+    await wipe();
+    await setConfig();
+    await user('philasks', { username: 'asker' });
+    await user(PHIL, { username: 'Phil' });
+    const pcid = na.convoId('nacho-bot', PHIL);
+    const qa = 'What is the bitcoin zorblatt fluxion protocol?';
+    const qb = 'How does the glorpnax difficulty widget work in bitcoin?';
+    const qc = 'Why does the bitcoin snibber ledger use purple blocks?';
+    const pyt = {};
+    await ask('philasks', qa);
+    let pendList = (await db.collection('nacho_pending').get()).docs.map((d) => Object.assign({ id: d.id }, d.data()));
+    const pa = pendList.find((p) => p.question === qa);
+    let prs = await na.handlePhilDm(db, admin, pcid, 'single-pending', { senderUid: PHIL, text: 'Single answer about blocks.' }, { now: NOW });
+    check(prs.action === 'answered' && prs.pendingId === pa.id, 'Phil no code: exactly one pending question is answered');
+
+    await ask('philasks', qb);
+    await ask('philasks', qc);
+    await ask('philasks', 'What is the bitcoin trumplet consensus method?');
+    pendList = (await db.collection('nacho_pending').where('status', '==', 'waiting').get()).docs.map((d) => Object.assign({ id: d.id }, d.data()));
+    check(pendList.length === 3, 'Phil replies: three questions pending');
+    const pb = pendList.find((p) => p.question === qb);
+    const pc = pendList.find((p) => p.question === qc);
+    const beforeAmbiguous = await countNacho();
+    prs = await na.handlePhilDm(db, admin, pcid, 'ambiguous-reply', { senderUid: PHIL, text: 'This answer should not be posted.' }, { now: NOW });
+    let clarify = (await dmMessages('nacho-bot', PHIL)).filter((m) => m.nachoClarification);
+    check(prs.action === 'skip' && prs.reason === 'which_pending' && (await countNacho()) === beforeAmbiguous, 'Phil no code: several pending questions post nothing');
+    check(clarify.length === 1 && pendList.every((p) => clarify[0].text.includes('[Q:' + p.id + ']')), 'Phil no code: Nacho DMs Phil listing pending questions');
+    check((await db.collection('nacho_kb_phil').get()).size === 1, 'Phil no code: ambiguous answer is not saved');
+
+    prs = await na.handlePhilDm(db, admin, pcid, 'reply-to-b', { senderUid: PHIL, text: 'Answer for the second question.', replyTo: 'nacho-q-' + pb.id }, { now: NOW });
+    check(prs.action === 'answered' && prs.pendingId === pb.id, 'Phil reply to a specific DM answers that question');
+
+    prs = await na.handlePhilDm(db, admin, pcid, 'quote-c', { senderUid: PHIL, text: '> ' + qc + '\nAnswer for the third question.' }, { now: NOW });
+    const cReply = (await db.collection('global_chat').doc('nacho-team-' + pc.id + '-' + pc.msgId).get());
+    check(prs.action === 'answered' && prs.pendingId === pc.id && cReply.exists && /Answer for the third question/.test(cReply.data().text) && !cReply.data().text.includes(qc), 'Phil quoted question answers that question without posting the quote');
+
+    const lastCount = await countNacho();
+    prs = await na.handlePhilDm(db, admin, pcid, 'reply-answered', { senderUid: PHIL, text: 'Another answer.', replyTo: 'nacho-q-' + pb.id }, { now: NOW });
+    check(prs.action === 'skip' && (await countNacho()) === lastCount, 'Phil reply to an answered question does not answer a different one');
+    prs = await na.handlePhilDm(db, admin, pcid, 'quote-unknown', { senderUid: PHIL, text: '> Something unrelated entirely\nAnother answer.' }, { now: NOW });
+    check(prs.action === 'skip' && prs.reason === 'which_pending' && (await countNacho()) === lastCount, 'Phil unmatched quote does not answer a different question');
 
     console.log('\nSAMPLES');
     for (const s of samples) console.log('--- ' + s.label + '\nQ: ' + s.q + '\nA: ' + s.a);

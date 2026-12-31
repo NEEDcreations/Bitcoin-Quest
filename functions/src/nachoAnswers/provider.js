@@ -71,8 +71,7 @@ async function guardReply(provider, text, opts) {
     const o = opts || {};
     if (!provider || provider.enabled === false) {
         // No guard available. Adults: local checks only (caller ran them).
-        // Kids: allowed only when the deployment has no guard configured at all
-        // (provider off); a configured guard that fails is handled below.
+        // Kids and teens use strictGuard below and never get an unchecked reply.
         return { safe: true, checked: false, unconfigured: true };
     }
     try {
@@ -95,4 +94,16 @@ async function guardReply(provider, text, opts) {
     }
 }
 
-module.exports = { textOf, offProvider, realProviderAllowed, workersAiProvider, providerFor, guardReply };
+// Only an actual passing llama-guard check allows a reply to Kids or teens.
+async function strictGuard(provider, text, opts) {
+    const o = opts || {};
+    let g = { safe: false, checked: false };
+    try {
+        if (o.enabled !== false && provider && provider.enabled !== false) g = await guardReply(provider, text, o);
+    } catch (e) { /* fail closed */ }
+    const ok = !require('./guards').localOutputUnsafe(text) && !!g && g.checked === true && g.safe === true;
+    if (!ok) console.warn('[nachoAnswers] skipped unguarded or unsafe reply', String(o.path || 'reply'));
+    return ok;
+}
+
+module.exports = { textOf, offProvider, realProviderAllowed, workersAiProvider, providerFor, guardReply, strictGuard };

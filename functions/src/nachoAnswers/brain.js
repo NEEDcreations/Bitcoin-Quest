@@ -109,6 +109,31 @@ function directionsLine(entry, config) {
     return line;
 }
 
+// Optional veteran follow-up. Only a live, allowed route from the directions map is used.
+function nextStepLine(entry, config, now, kids) {
+    if (!entry || entry.related == null) return '';
+    const map = loadMap();
+    const pool = map.entries.concat(map.learnChannels || []);
+    const list = Array.isArray(entry.related) ? entry.related : [entry.related];
+    const lower = (v) => String(v || '').trim().toLowerCase();
+    for (const rel of list) {
+        const key = rel && typeof rel === 'object' ? (rel.id || rel.link || rel.title || '') : rel;
+        if (typeof key !== 'string' || !key.trim()) continue;
+        const k = lower(key);
+        const target = pool.find((e) => lower(e.id) === k)
+            || pool.find((e) => lower(e.title) === k)
+            || pool.find((e) => e.link && lower(e.link) === k);
+        if (!target || !target.link || !entryLive(target, config, now)) continue;
+        if (!Array.isArray(map.allowedLinks) || map.allowedLinks.indexOf(target.link) === -1) continue;
+        if ((map.bannedLinks || []).indexOf(target.link) !== -1) continue;
+        if (/^#(?:app\/)?(?:trivia|poll|flex|lightning-address|welcome-tour|support)$/.test(target.link) || target.link === '#app/quiz') continue;
+        if (kids && (target.kidsAvoid || /#(?:marketplace|app\/predictions|app\/tips|lightning|sats|first-purchase)$/.test(target.link))) continue;
+        const label = fillName(target.label || target.title || target.link.slice(1), config).replace(/[\[\]\n]/g, ' ').trim();
+        return 'Next step: [' + label + '](' + target.link + ')';
+    }
+    return '';
+}
+
 function learnEntryFor(kbEntry, question) {
     const map = loadMap();
     const channels = map.learnChannels || [];
@@ -317,10 +342,16 @@ async function findAnswer(question, opts) {
     else dir = directionsLine(null, config);
     if (source === 'phil' && !linkEntry) dir = directionsLine(null, config);
 
-    return { kind: 'answered', answer, link: dir, source, tone, fromPhil: source === 'phil' };
+    let relatedSource = linkEntry;
+    if (!relatedSource && kbEntry) {
+        const learn = learnEntryFor(kbEntry, q);
+        relatedSource = (loadMap().learnChannels || []).find((c) => learn && c.link === learn.link) || null;
+    }
+    const nextStep = tone === 'veteran' ? nextStepLine(relatedSource, config, now, o.kids === true) : '';
+    return { kind: 'answered', answer, link: dir, nextStep, source, tone, fromPhil: source === 'phil' };
 }
 
 module.exports = {
     loadKb, loadMap, findMapEntry, directionsLine, kbLookup, philLookup, findAnswer, inventedNumbers,
-    entryLive, nyDate, toneFor, linkAllowed, aiRewrite, MAP_PATH,
+    entryLive, nyDate, toneFor, linkAllowed, aiRewrite, nextStepLine, MAP_PATH,
 };

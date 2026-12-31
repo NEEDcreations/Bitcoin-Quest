@@ -367,14 +367,27 @@ async function forwardUnknown(db, admin, channel, msgId, data, question, guess, 
     return { forwarded: true, pendingId };
 }
 
-async function deliverTeamAnswer(db, admin, pending, answer, config, now) {
+function guardEnabled(config, o) {
+    return config.aiEnabled === true;
+}
+
+async function deliverTeamAnswer(db, admin, pending, answer, config, now, opts) {
+    const o = opts || {};
     const channel = CHANNELS[pending.channel] || CHANNELS.global;
     const col = db.collection(channel.collection);
     for (const a of pending.askers || []) {
         const recipient = await loadUser(db, a.uid);
-        const minor = !!recipient && (kidsAccount.isKidsAccount(recipient) || isTeen(recipient));
+        const minor = a.kids === true || (!!recipient && (kidsAccount.isKidsAccount(recipient) || isTeen(recipient)));
         const entry = brain.findMapEntry(pending.question || '', config, now, { kids: minor });
-        const body = LINES.TEAM_PREFIX + answer + '\n' + brain.directionsLine(entry, config);
+        let next = '';
+        if (recipient && !minor && brain.toneFor(coarseContext(recipient, 0, now)) === 'veteran') next = brain.nextStepLine(entry, config, now, false);
+        const body = LINES.TEAM_PREFIX + answer + '\n' + (next ? next + '\n' : '') + brain.directionsLine(entry, config);
+        if (minor) {
+            const ok = await providerMod.strictGuard(providerMod.providerFor(config, o), body, {
+                question: pending.question, kids: true, enabled: guardEnabled(config, o), path: 'team-answer',
+            });
+            if (!ok) continue;
+        }
         const qSnap = await col.doc(a.msgId).get();
         const user = await loadUser(db, a.uid);
         const stillMember = user && (await channel.isMember(db, a.uid, user));
@@ -407,36 +420,103 @@ async function handlePhilDm(db, admin, cid, mid, data, opts) {
     if (!text) return { action: 'skip', reason: 'empty' };
 
     const msgs = db.collection('dm_conversations').doc(cid).collection('messages');
-    const recent = await msgs.orderBy('createdAt', 'desc').limit(30).get();
-    const code = /\[Q:([A-Za-z0-9_-]+)\]/.exec(text);
+    const quoteLines = [];
+    const bodyLines = text.split(/\r?\n/);
+    while (bodyLines.length && /^\s*>/.test(bodyLines[0])) quoteLines.push(bodyLines.shift().replace(/^\s*>\s?/, '').trim());
+    const unquoted = quoteLines.length ? bodyLines.join('\n').trim() : text;
+    const code = /\[Q:([A-Za-z0-9_-]+)\]/.exec(unquoted);
     let pendingId = code ? code[1] : '';
-    if (!pendingId) {
-        for (const d of recent.docs) {
-            const m = d.data() || {};
-            if (d.id === mid) continue;
-            if (m.senderUid === NACHO_UID && m.nachoPendingId) {
-                const p = await db.collection('nacho_pending').doc(m.nachoPendingId).get();
-                if (p.exists && (p.data() || {}).status === 'waiting') { pendingId = m.nachoPendingId; break; }
+
+    const waitingSnap = await db.collection('nacho_pending').where('status', '==', 'waiting').get();
+    const waiting = waitingSnap.docs.map((d) => Object.assign({ id: d.id }, d.data() || {}))
+        .sort((a, b) => (b.createdMs || 0) - (a.createdMs || 0));
+    const isWaiting = (id) => waiting.some((p) => p.id === id);
+
+    async function askWhich() {
+        if (!waiting.length) return { action: 'skip', reason: 'no_pending' };
+        const lines = ['Which question is this answer for? Nothing was posted. Reply with the code and your answer.'];
+        for (const p of waiting) {
+            const line = '[Q:' + p.id + '] ' + String(p.question || '').replace(/\s+/g, ' ').slice(0, 90);
+            if ((lines.join('\n') + '\n' + line).length > 900) {
+                lines.push('...and more waiting questions above.');
+                break;
             }
+            lines.push(line);
+        }
+        const philUser = await loadUser(db, config.philUid);
+        await dmFromNacho(db, admin, config.philUid, philUser && philUser.username,
+            'nacho-which-' + sha(cid + '/' + mid), lines.join('\n'), { nachoClarification: true });
+        return { action: 'skip', reason: 'which_pending' };
+    }
+
+    if (!pendingId) {
+        const refValue = data.replyTo || data.replyToId || data.replyToMessageId || data.quotedMessageId || data.quotedMessage || data.quote;
+        let referenced = !!refValue;
+        if (refValue) {
+            const refId = String((typeof refValue === 'object' ? (refValue.id || refValue.messageId || '') : refValue) || '');
+            if (refId && !refId.includes('/')) {
+                const ref = await msgs.doc(refId).get();
+                const m = ref.exists ? (ref.data() || {}) : {};
+                if (m.senderUid === NACHO_UID && m.nachoPendingId && isWaiting(m.nachoPendingId)) pendingId = m.nachoPendingId;
+            }
+            if (typeof refValue === 'object' && (refValue.text || refValue.question)) quoteLines.push(String(refValue.text || refValue.question));
+        }
+        if (data.replyToText && !pendingId && !refValue) {
+            referenced = true;
+            quoteLines.push(String(data.replyToText));
+        }
+        if (quoteLines.length) referenced = true;
+        if (!pendingId && quoteLines.length) {
+            const norm = (v) => String(v || '').toLowerCase().replace(/\s+/g, ' ').trim();
+            const codes = [...new Set([...quoteLines.join('\n').matchAll(/\[Q:([A-Za-z0-9_-]+)\]/g)].map((m) => m[1]))];
+            let matches = [];
+            if (codes.length) {
+                if (codes.length === 1 && isWaiting(codes[0])) matches = codes;
+            } else {
+                matches = waiting.filter((p) => {
+                    const q = norm(p.question);
+                    return !!q && quoteLines.some((line) => {
+                        const l = norm(line).replace(/^question:\s*/, '');
+                        return l === q || (l.length >= 12 && q.includes(l));
+                    });
+                }).map((p) => p.id);
+            }
+            if (matches.length === 1) pendingId = matches[0];
+        }
+        if (!pendingId) {
+            // Never redirect an unresolved reply or quote to a different question.
+            if (referenced) return askWhich();
+            if (waiting.length === 1) pendingId = waiting[0].id;
+            else if (waiting.length > 1) return askWhich();
+            else return { action: 'skip', reason: 'no_pending' };
         }
     }
-    if (!pendingId && /digest/i.test(text) === false) {
-        // A digest reply must name the question with [Q:id].
-        const dg = await db.collection('nacho_pending').where('status', '==', 'waiting').where('digest', '==', true).limit(1).get();
-        if (!dg.empty && recent.docs.some((d) => (d.data() || {}).nachoDigest === true)) return { action: 'skip', reason: 'digest_needs_code' };
-    }
-    if (!pendingId) return { action: 'skip', reason: 'no_pending' };
+
     const pref = db.collection('nacho_pending').doc(pendingId);
     const psnap = await pref.get();
     if (!psnap.exists) return { action: 'skip', reason: 'no_pending' };
     const pending = Object.assign({ id: psnap.id }, psnap.data() || {});
     if (pending.status !== 'waiting') return { action: 'skip', reason: 'already_answered' };
 
-    const dontSave = /\bdon'?t save\b|\bdo not save\b/i.test(text);
-    let answer = text.replace(/\[Q:[A-Za-z0-9_-]+\]/g, '').replace(/\bdon'?t save\b|\bdo not save\b/gi, '').trim();
+    const dontSave = /\bdon'?t save\b|\bdo not save\b/i.test(unquoted);
+    let answer = unquoted.replace(/\[Q:[A-Za-z0-9_-]+\]/g, '').replace(/\bdon'?t save\b|\bdo not save\b/gi, '').trim();
     if (/^(ok|okay|👍|yes)[.!]?$/i.test(answer)) answer = String(pending.guess || '').trim();
     if (!answer) return { action: 'skip', reason: 'no_answer' };
     if (guards.hasSeed(answer) || guards.localOutputUnsafe(answer)) return { action: 'skip', reason: 'unsafe_answer' };
+
+    // Only minor recipients and no passing guard: keep the question waiting.
+    let minorCount = 0, adultCount = 0;
+    for (const a of pending.askers || []) {
+        const u = await loadUser(db, a.uid);
+        if (a.kids === true || (!!u && (kidsAccount.isKidsAccount(u) || isTeen(u)))) minorCount++;
+        else adultCount++;
+    }
+    if (minorCount > 0 && adultCount === 0) {
+        const ok = await providerMod.strictGuard(providerMod.providerFor(config, o), answer, {
+            question: pending.question, kids: true, enabled: guardEnabled(config, o), path: 'team-answer',
+        });
+        if (!ok) return { action: 'skip', reason: 'guard_unavailable_or_unsafe' };
+    }
 
     const claimed = await db.runTransaction(async (tx) => {
         const s = await tx.get(pref);
@@ -464,7 +544,7 @@ async function handlePhilDm(db, admin, cid, mid, data, opts) {
             guardChecked: g.checked === true,
         });
     }
-    await deliverTeamAnswer(db, admin, pending, answer, config, o.now || Date.now());
+    await deliverTeamAnswer(db, admin, pending, answer, config, o.now || Date.now(), o);
     return { action: 'answered', pendingId, saved: !dontSave };
 }
 
@@ -516,7 +596,12 @@ async function handleMessage(db, admin, channelId, msgId, data, opts) {
     async function reply(body, opts2) {
         const x = opts2 || {};
         let out = body;
-        if (x.guard !== false) {
+        if (kids) {
+            const ok = await providerMod.strictGuard(provider, out, {
+                question, kids: true, onCall, enabled: guardEnabled(config, o), path: x.kind || 'answer',
+            });
+            if (!ok) return { action: 'skip', reason: 'guard' };
+        } else if (x.guard !== false) {
             const ok = await guardOk(provider, out, question, kids, onCall);
             if (!ok) return { action: 'skip', reason: 'guard' };
         }
@@ -607,7 +692,7 @@ async function handleMessage(db, admin, channelId, msgId, data, opts) {
         }
         // Encouraging mention of the asker's own public level, only for beginners' helpers? Keep rare: veterans level shown only if >= 5.
         if (!kids && ctx.level >= 5 && /\b(my level|what level am i)\b/i.test(question)) ans = 'Nice, level ' + ctx.level + '! ' + ans;
-        const body = ans + '\n' + link;
+        const body = ans + '\n' + (found.nextStep ? found.nextStep + '\n' : '') + link;
         return reply(body, { kind: found.source, extraTags });
     }
     if (found.kind === 'offtopic') return reply(LINES.OFFTOPIC, { kind: 'offtopic' });

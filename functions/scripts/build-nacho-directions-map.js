@@ -115,6 +115,7 @@ for (let i = 0; i < lines.length; i++) {
     else if ((m = /^- Desktop:\s*(.*)$/.exec(line))) cur.desktop = m[1];
     else if ((m = /^- Status:\s*(.*)$/.exec(line))) cur.status = m[1];
     else if ((m = /^- Note:\s*(.*)$/.exec(line))) cur.note = m[1];
+    else if ((m = /^- Related:\s*(.*)$/.exec(line))) cur.related = m[1].split(',').map((x) => x.split('`').join('').trim()).filter(Boolean);
 }
 finish();
 
@@ -142,6 +143,7 @@ for (const e of entries) {
     };
     if (e.settings) { item.settings = true; item.tab = e.tab; item.path = e.path; item.stepsPhone = [e.path.replace(/\s*→\s*/g, ' → ') + '.']; item.stepsDesktop = item.stepsPhone.slice(); }
     if (!link) item.noLink = true;
+    if (Array.isArray(e.related) && e.related.length) item.related = e.related;
     if (replaced) item.replacedLink = replaced;
     if (jan3) item.liveFrom = '2027-01-03';
     if (/buddy/i.test(e.title) && jan3) item.liveFlag = 'buddyLive';
