@@ -4158,6 +4158,7 @@ window.showNachoInput = function() {
 
     textEl.innerHTML =
         '<div style="margin-bottom:8px;font-weight:600;color:var(--heading,#fff);">Ask me anything about Bitcoin or this website!</div>' +
+        '<div style="font-size:0.68rem;color:var(--text-muted);margin-bottom:8px;line-height:1.4;">Nacho uses a third-party AI provider (Cloudflare Workers AI) when a saved answer is not enough. Do not paste seed phrases, passwords, or private keys. <a href="/privacy.html" target="_blank" rel="noopener" style="color:var(--accent);">Privacy Policy</a></div>' +
         '<div style="position:relative;">' +
             '<input type="text" id="nachoInput" placeholder="' + (hasSpeech ? 'Type or tap 🎙️ to speak' : 'e.g. What is mining?') + '" maxlength="200" style="width:100%;padding:8px ' + (hasSpeech ? '36px' : '10px') + ' 8px 10px;background:var(--input-bg,#111);border:1px solid var(--border,#333);border-radius:8px;color:var(--text,#eee);font-size:0.85rem;font-family:inherit;outline:none;box-sizing:border-box;" onkeydown="if(event.key===\'Enter\')nachoAnswer()">' +
             micBtn +
@@ -5051,10 +5052,21 @@ window.nachoRate = function(msgId, rating) {
 };
 
 // Generate thumbs up/down HTML for a message
+window.nachoReportReply = function(msgId) {
+    var subject = encodeURIComponent('Report Nacho reply');
+    var body = encodeURIComponent('Please review this Nacho reply.\\nMessage id: ' + String(msgId || '') + '\\nWhat was wrong:\\n');
+    try {
+        window.location.href = 'mailto:info.603btc@gmail.com?subject=' + subject + '&body=' + body;
+    } catch (e) {
+        if (typeof showToast === 'function') showToast('Email info.603btc@gmail.com to report this reply.');
+    }
+};
+
 window.nachoRatingHtml = function(msgId) {
     return '<div style="margin-top:6px;display:flex;gap:8px;align-items:center;">' +
         '<button id="nachoUp_' + msgId + '" onclick="event.stopPropagation();nachoRate(\'' + msgId + '\',1)" style="background:none;border:none;cursor:pointer;font-size:0.85rem;opacity:0.4;transition:0.2s;padding:2px;" title="Good answer">👍</button>' +
         '<button id="nachoDn_' + msgId + '" onclick="event.stopPropagation();nachoRate(\'' + msgId + '\',-1)" style="background:none;border:none;cursor:pointer;font-size:0.85rem;opacity:0.4;transition:0.2s;padding:2px;" title="Bad answer">👎</button>' +
+        '<button type="button" onclick="event.stopPropagation();nachoReportReply(\'' + msgId + '\')" style="background:none;border:none;cursor:pointer;font-size:0.72rem;color:var(--text-muted);padding:2px 4px;font-family:inherit;" title="Report this reply">Report</button>' +
     '</div>';
 };
 

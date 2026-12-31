@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Placeholder only. After Apple enrollment, add an iOS app in the Firebase
+  console for bundle ID quest.bitcoineducation.app, download the real
+  GoogleService-Info.plist, and store it as the CI secret
+  GOOGLE_SERVICE_INFO_PLIST. Do not commit the real file.
+-->
+<plist version="1.0">
+<dict>
+	<key>API_KEY</key>
+	<string>REPLACE_WITH_FIREBASE_IOS_API_KEY</string>
+	<key>GCM_SENDER_ID</key>
+	<string>1055248200518</string>
+	<key>BUNDLE_ID</key>
+	<string>quest.bitcoineducation.app</string>
+	<key>PROJECT_ID</key>
+	<string>bitcoin-education-archive</string>
+	<key>GOOGLE_APP_ID</key>
+	<string>1:1055248200518:ios:REPLACE_AFTER_FIREBASE_IOS_APP</string>
+	<key>IS_ADS_ENABLED</key>
+	<false/>
+	<key>IS_ANALYTICS_ENABLED</key>
+	<false/>
+	<key>IS_APPINVITE_ENABLED</key>
+	<true/>
+	<key>IS_GCM_ENABLED</key>
+	<true/>
+	<key>IS_SIGNIN_ENABLED</key>
+	<true/>
+</dict>
+</plist>

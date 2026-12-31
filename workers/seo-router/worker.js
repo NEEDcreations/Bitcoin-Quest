@@ -245,6 +245,7 @@ function buildCSP(nonce, opts) {
             " https://auth.bitcoineducation.quest" +             // Custom auth domain (Safari ITP fix)
             " https://accounts.google.com" +          // Google Sign-In popup
             " https://accounts.google.com/gsi/" +    // GIS button iframe
+            " https://appleid.apple.com" +           // Sign in with Apple (web fallback)
             " https://www.google.com" +          // reCAPTCHA v3 hidden iframe (App Check)
             " https://leo-mattes.com" +           // Pump It! game (Bitcoin Beats tab)
             " https://timechaincalendar.com" +      // Timechain Calendar iframe (dashboard)
@@ -785,6 +786,32 @@ export default {
                     'CDN-Cache-Control': 'no-store',
                 });
             }
+        }
+
+        // Apple App Site Association for iOS universal links. Same pass-through
+        // rules as Digital Asset Links: JSON only, never the HTML 404 shell.
+        if (path === '/.well-known/apple-app-site-association' || path === '/.well-known/apple-app-site-association/') {
+            if (path.endsWith('/')) {
+                return Response.redirect(origin + '/.well-known/apple-app-site-association', 301);
+            }
+            const resp = await fetchOrigin(request, url);
+            if (resp.status === 200) {
+                const body = await resp.text();
+                try { JSON.parse(body); } catch (e) {
+                    return new Response(JSON.stringify({ error: 'invalid apple-app-site-association' }), {
+                        status: 500,
+                        headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
+                    });
+                }
+                const headers = new Headers(resp.headers);
+                headers.set('Content-Type', 'application/json');
+                headers.set('Cache-Control', 'public, max-age=300');
+                return new Response(body, { status: 200, statusText: resp.statusText, headers });
+            }
+            return new Response(JSON.stringify({ error: 'not found' }), {
+                status: 404,
+                headers: { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' },
+            });
         }
 
         // Digital Asset Links for the Android TWA. Never wrap a miss in the HTML 404 shell,

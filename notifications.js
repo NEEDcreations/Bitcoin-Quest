@@ -1630,11 +1630,19 @@ setInterval(_installClientAwardNotices, 2000);
         } catch (e) { return false; }
     }
 
+    function iosNativeApp() {
+        try { return typeof window.bqIsIosApp === 'function' && window.bqIsIosApp(); } catch (e) { return false; }
+    }
+
     function iosNeedsInstall() {
+        if (iosNativeApp()) return false;
         return isIos() && !isStandalone();
     }
 
     function permissionState() {
+        if (iosNativeApp() && window.bqNativePush && window.bqNativePush.available()) {
+            return window._iosPushPermission || 'default';
+        }
         if (typeof Notification === 'undefined' || !('serviceWorker' in navigator)) return 'unsupported';
         return Notification.permission || 'default';
     }
@@ -1685,7 +1693,8 @@ setInterval(_installClientAwardNotices, 2000);
         var label = 'web';
         if (isIos()) label = 'ios';
         else if (/Android/i.test(navigator.userAgent || '')) label = 'android';
-        if (isStandalone()) label += '-pwa';
+        if (iosNativeApp()) label = 'ios-app';
+        else if (isStandalone()) label += '-pwa';
         return label.slice(0, 40);
     }
 
@@ -1848,9 +1857,44 @@ setInterval(_installClientAwardNotices, 2000);
         });
     }
 
+    function saveDeviceToken(token) {
+        var parent = db.collection('push_tokens').doc(uid());
+        var ref = parent.collection('devices').doc(deviceId());
+        return parent.set({
+            updatedAt: firebase.firestore.FieldValue.serverTimestamp()
+        }, { merge: true }).then(function() {
+            return ref.set({
+                token: token,
+                updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
+                platform: platformLabel(),
+                ua: String(navigator.userAgent || '').slice(0, 160)
+            });
+        });
+    }
+
     function registerPushToken(opts) {
         var silent = opts && opts.silent;
-        if (!signedIn() || typeof db === 'undefined' || typeof firebase === 'undefined' || !firebase.messaging) {
+        if (!signedIn() || typeof db === 'undefined' || typeof firebase === 'undefined') {
+            if (!silent) toast('Sign in on this device to turn notifications on');
+            return Promise.resolve(false);
+        }
+        if (iosNativeApp() && window.bqNativePush && window.bqNativePush.available()) {
+            return window.bqNativePush.requestAndRegister().then(function(res) {
+                if (!res || !res.ok || !res.token || String(res.token).length < 20) throw new Error('no-token');
+                window._iosPushPermission = 'granted';
+                return saveDeviceToken(String(res.token));
+            }).then(function() {
+                return savePref('master', true);
+            }).then(function() {
+                if (!silent) toast('Notifications on for this device');
+                return true;
+            }).catch(function(err) {
+                try { console.warn('[push] native register failed', (err && (err.code || err.name)) || 'error'); } catch (e) {}
+                if (!silent) toast('Could not register this device for notifications. Try again.');
+                return false;
+            });
+        }
+        if (!firebase.messaging) {
             if (!silent) toast('Sign in on this device to turn notifications on');
             return Promise.resolve(false);
         }
@@ -1858,18 +1902,7 @@ setInterval(_installClientAwardNotices, 2000);
             return firebase.messaging().getToken({ vapidKey: VAPID, serviceWorkerRegistration: reg });
         }).then(function(token) {
             if (!token || token.length < 20) throw new Error('no-token');
-            var parent = db.collection('push_tokens').doc(uid());
-            var ref = parent.collection('devices').doc(deviceId());
-            return parent.set({
-                updatedAt: firebase.firestore.FieldValue.serverTimestamp()
-            }, { merge: true }).then(function() {
-                return ref.set({
-                    token: token,
-                    updatedAt: firebase.firestore.FieldValue.serverTimestamp(),
-                    platform: platformLabel(),
-                    ua: String(navigator.userAgent || '').slice(0, 160)
-                });
-            });
+            return saveDeviceToken(token);
         }).then(function() {
             return savePref('master', true);
         }).then(function() {
@@ -1900,6 +1933,16 @@ setInterval(_installClientAwardNotices, 2000);
         if (iosNeedsInstall()) {
             showOptInCard({ show: true, kind: 'install', askIndex: 1, showDontAsk: false, reason: 'settings' }, true);
             return Promise.resolve(false);
+        }
+        if (iosNativeApp() && window.bqNativePush && window.bqNativePush.available()) {
+            return window.bqNativePush.permissionState().then(function(state) {
+                window._iosPushPermission = state;
+                if (state === 'denied') {
+                    toast('Notifications are blocked in iOS Settings');
+                    return false;
+                }
+                return registerPushToken();
+            });
         }
         if (permissionState() === 'unsupported') {
             toast('This browser cannot show notifications');

@@ -1,0 +1,45 @@
+{
+  "appId": "quest.bitcoineducation.app",
+  "appName": "Bitcoin Quest",
+  "webDir": "www",
+  "backgroundColor": "#0f0f1c",
+  "appendUserAgent": "BitcoinQuestIOS",
+  "server": {
+    "url": "https://bitcoineducation.quest/?client=ios-app",
+    "errorPath": "offline.html",
+    "allowNavigation": [
+      "bitcoineducation.quest",
+      "*.bitcoineducation.quest",
+      "auth.bitcoineducation.quest",
+      "bitcoin-education-archive.firebaseapp.com",
+      "accounts.google.com",
+      "appleid.apple.com",
+      "*.google.com",
+      "*.facebook.com",
+      "github.com",
+      "*.github.com",
+      "twitter.com",
+      "x.com",
+      "api.twitter.com"
+    ]
+  },
+  "ios": {
+    "contentInset": "automatic",
+    "preferredContentMode": "mobile",
+    "scheme": "Bitcoin Quest",
+    "limitsNavigationsToAppBoundDomains": false
+  },
+  "plugins": {
+    "SplashScreen": {
+      "launchShowDuration": 1200,
+      "launchAutoHide": true,
+      "backgroundColor": "#0f0f1c",
+      "showSpinner": false,
+      "splashFullScreen": true,
+      "splashImmersive": true
+    },
+    "PushNotifications": {
+      "presentationOptions": ["badge", "sound", "alert"]
+    }
+  }
+}
