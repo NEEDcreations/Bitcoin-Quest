@@ -125,6 +125,76 @@ function publicMatch(id, data, uid) {
     };
 }
 
+const WELCOME_ID = 'nacho-buddy-welcome';
+
+function welcomeText(record) {
+    const me = namedPerson(record.user1);
+    const match = { data: namedPerson(record.user2) };
+    const username = me.username;
+    const level = me.level;
+    const goal = me.goal;
+    const intro = me.intro || '';
+    const learnerName = goal === 'learn' ? username : match.data.username;
+    const teacherName = goal === 'teach' ? username : match.data.username;
+    const learnerLevel = goal === 'learn' ? level : match.data.level;
+    const learnerIntro = goal === 'learn' ? intro : (match.data.intro || '');
+    const teacherIntro = goal === 'teach' ? intro : (match.data.intro || '');
+
+    const icebreakers = [
+        'What first got you interested in Bitcoin?',
+        'What\'s the most mind-blowing thing you\'ve learned about Bitcoin so far?',
+        'If you could explain Bitcoin to your parents in one sentence, what would you say?',
+        'What Bitcoin topic are you most curious about right now?',
+        'Have you ever orange-pilled someone? How did it go?'
+    ];
+    const icebreaker = icebreakers[Math.floor(Math.random() * icebreakers.length)];
+
+    const nachoWelcome = '🎉 It\'s a match! Welcome to your Bitcoin Buddy conversation!\n\n' +
+        '🎓 Teacher: @' + teacherName + '\n' +
+        '📖 Learner: @' + learnerName + ' (' + learnerLevel + ')' +
+        (learnerIntro ? '\n\n' + learnerName + ' wants to learn about: "' + learnerIntro + '"' : '') +
+        (teacherIntro ? '\n' + teacherName + ' says: "' + teacherIntro + '"' : '') +
+        '\n\nI\'m Nacho 🦌 — your Bitcoin education deer! Here\'s how this works:' +
+        '\n\n• Ask ANY Bitcoin question and I\'ll answer it right away' +
+        '\n• @' + teacherName + ' can jump in anytime to add real-world context, tips, and personal experience on top of my answers' +
+        '\n• Between Nacho + a real teacher, you\'ve got the best of both worlds! 🧡' +
+        '\n\n🧊 Icebreaker to get started: "' + icebreaker + '"';
+    return nachoWelcome;
+}
+
+// Read before the match transaction makes any writes.
+async function prepareWelcome(tx, db, uid, otherUid) {
+    const convoRef = db.collection('dm_conversations').doc(matchId(uid, otherUid));
+    const messageRef = convoRef.collection('messages').doc(WELCOME_ID);
+    const existing = await tx.get(messageRef);
+    return { convoRef: convoRef, messageRef: messageRef, exists: existing.exists };
+}
+
+function writeWelcome(tx, admin, welcome, record) {
+    if (!welcome || welcome.exists) return;
+    const me = namedPerson(record.user1);
+    const buddy = namedPerson(record.user2);
+    const text = welcomeText(record);
+    const participantNames = {};
+    participantNames[me.uid] = me.username;
+    participantNames[buddy.uid] = buddy.username;
+    tx.set(welcome.convoRef, {
+        participants: [me.uid, buddy.uid],
+        lastMessage: text.substring(0, 100),
+        lastMessageTime: admin.firestore.FieldValue.serverTimestamp(),
+        lastSenderUid: me.uid,
+        isBuddyMatch: true,
+        participantNames: participantNames,
+    }, { merge: true });
+    tx.create(welcome.messageRef, {
+        senderUid: me.uid,
+        senderName: '🦌 Nacho',
+        text: text,
+        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+        isNachoAuto: true,
+    });
+}
+
 function readForm(data, HttpsError) {
     const body = data && typeof data === 'object' ? data : {};
     const goal = cleanGoal(body.goal);
@@ -307,6 +377,11 @@ function createHandlers(opts) {
                 if (page.size < PAGE_SIZE) break;
             }
 
+            let welcome = null;
+            if (chosen && !(chosen.pairMatch && chosen.pairMatch.exists)) {
+                welcome = await prepareWelcome(tx, db, uid, chosen.uid);
+            }
+
             dropIds.forEach(function (id) {
                 if (id && id !== uid) tx.delete(db.collection('buddy_pool').doc(id));
             });
@@ -342,6 +417,7 @@ function createHandlers(opts) {
                 if (poolSnap.exists) tx.delete(poolRef);
                 tx.delete(db.collection('buddy_pool').doc(chosen.poolId));
                 tx.set(matchRef, record);
+                writeWelcome(tx, admin, welcome, record);
                 return {
                     ok: true,
                     status: 'matched',

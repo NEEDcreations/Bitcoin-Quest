@@ -373,43 +373,10 @@ window.submitBuddyRequest = async function() {
                 return;
             }
 
-            // Build Nacho's welcome message for the DM
-            var learnerName = goal === 'learn' ? username : match.data.username;
-            var teacherName = goal === 'teach' ? username : match.data.username;
-            var learnerLevel = goal === 'learn' ? level : match.data.level;
-            var learnerIntro = goal === 'learn' ? intro : (match.data.intro || '');
-            var teacherIntro = goal === 'teach' ? intro : (match.data.intro || '');
-
-            var icebreakers = [
-                'What first got you interested in Bitcoin?',
-                'What\'s the most mind-blowing thing you\'ve learned about Bitcoin so far?',
-                'If you could explain Bitcoin to your parents in one sentence, what would you say?',
-                'What Bitcoin topic are you most curious about right now?',
-                'Have you ever orange-pilled someone? How did it go?'
-            ];
-            var icebreaker = icebreakers[Math.floor(Math.random() * icebreakers.length)];
-
-            var nachoWelcome = '🎉 It\'s a match! Welcome to your Bitcoin Buddy conversation!\n\n' +
-                '🎓 Teacher: @' + teacherName + '\n' +
-                '📖 Learner: @' + learnerName + ' (' + learnerLevel + ')' +
-                (learnerIntro ? '\n\n' + learnerName + ' wants to learn about: "' + learnerIntro + '"' : '') +
-                (teacherIntro ? '\n' + teacherName + ' says: "' + teacherIntro + '"' : '') +
-                '\n\nI\'m Nacho 🦌 — your Bitcoin education deer! Here\'s how this works:' +
-                '\n\n• Ask ANY Bitcoin question and I\'ll answer it right away' +
-                '\n• @' + teacherName + ' can jump in anytime to add real-world context, tips, and personal experience on top of my answers' +
-                '\n• Between Nacho + a real teacher, you\'ve got the best of both worlds! 🧡' +
-                '\n\n🧊 Icebreaker to get started: "' + icebreaker + '"';
-
-            // Open DM and send Nacho's welcome message
-            var convoId = _getBuddyConvoId(uid, match.data.uid);
-            setTimeout(function() {
-                _sendNachoBuddyMessage(convoId, uid, match.data.uid, username, match.data.username, nachoWelcome);
-                setTimeout(function() {
-                    if (typeof openDM === 'function') {
-                        openDM(match.data.uid, match.data.username);
-                    }
-                }, 500);
-            }, 300);
+            // Nacho's welcome message is written by the server with the match.
+            if (typeof openDM === 'function') {
+                openDM(match.data.uid, match.data.username);
+            }
 
         } else if (payload.status === 'waiting') {
             // Show confirmation in the overlay itself
@@ -609,50 +576,6 @@ function checkBuddyPoolAlert() {
 setTimeout(checkBuddyPoolAlert, 150000);
 
 // ---- Nacho in Buddy DMs ----
-
-// Generate deterministic conversation ID (must match messaging.js logic)
-function _getBuddyConvoId(uid1, uid2) {
-    return uid1 < uid2 ? uid1 + '_' + uid2 : uid2 + '_' + uid1;
-}
-
-// Send a Nacho system message into a DM conversation
-// Uses current user's UID as senderUid (Firestore rules require it) but marks as Nacho
-function _sendNachoBuddyMessage(convoId, uid1, uid2, name1, name2, text) {
-    if (typeof firebase === 'undefined' || !firebase.firestore) return;
-    var auth = firebase.auth();
-    if (!auth || !auth.currentUser) return;
-    var _db = firebase.firestore();
-    var convoRef = _db.collection('dm_conversations').doc(convoId);
-    var myUid = auth.currentUser.uid;
-
-    var msgData = {
-        senderUid: myUid,
-        senderName: '🦌 Nacho',
-        text: text,
-        createdAt: firebase.firestore.FieldValue.serverTimestamp(),
-        isNachoAuto: true
-    };
-
-    // Ensure conversation doc exists with buddy flag
-    var convoData = {
-        participants: [uid1, uid2],
-        lastMessage: text.substring(0, 100),
-        lastMessageTime: firebase.firestore.FieldValue.serverTimestamp(),
-        lastSenderUid: myUid,
-        isBuddyMatch: true
-    };
-    convoData.participantNames = {};
-    convoData.participantNames[uid1] = name1;
-    convoData.participantNames[uid2] = name2;
-
-    convoRef.set(convoData, { merge: true }).then(function() {
-        return convoRef.collection('messages').add(msgData);
-    }).then(function() {
-        console.log('[BUDDY] Nacho welcome message sent to convo:', convoId);
-    }).catch(function(e) {
-        console.error('[BUDDY] Failed to send Nacho message:', e);
-    });
-}
 
 // Listen for new messages in buddy DMs and have Nacho auto-answer questions
 // This hooks into the DM message listener in messaging.js
