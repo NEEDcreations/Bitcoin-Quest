@@ -1344,13 +1344,173 @@ async function main() {
             clock += 31 * 60 * 1000;
             await handlers.sweep();
         }
-        const pending = await db.collection('audio_room_close_pending').get();
+        assert.strictEqual((await db.collection('audio_room_close_pending').get()).size, 0);
+        const pending = await db.collection('audio_room_close_review').get();
         assert.ok(pending.size >= 1);
         pending.docs.forEach(function (d) {
             assert.strictEqual(d.data().gaveUp, true);
             assert.strictEqual(d.data().attempts, 8);
         });
         mockSfu.closeTracks = orig;
+    });
+
+    async function resetCloses() {
+        await clearAll();
+        for (const col of ['audio_room_close_pending', 'audio_room_close_review']) {
+            const refs = await db.collection(col).listDocuments();
+            for (const r of refs) await r.delete();
+        }
+        clock = CUTOVER - 86400000;
+        sentMail = [];
+        await enable();
+        await adults(['hostA', 'lisA']);
+        const room = await makeRoom('hostA');
+        await join('lisA', room);
+        const media = await mediaOf(room, 'lisA');
+        sfuTracks[media.cfSessionId] = [{ mid: '1', status: 'active' }];
+        return { room: room, media: media };
+    }
+    async function withFailingClose(fn) {
+        const orig = mockSfu.closeTracks;
+        mockSfu.closeTracks = async function () { throw new Error('close failed'); };
+        try { return await fn(); } finally { mockSfu.closeTracks = orig; }
+    }
+
+    await test('N-1 more than 50 given-up records do not block a fresh close retry', async function () {
+        const x = await resetCloses();
+        const batch = db.batch();
+        for (let i = 0; i < 55; i++) {
+            batch.set(db.collection('audio_room_close_review').doc('000review' + i), { roomId: 'oldRoom123', cfSessionId: 'oldSession' + i, status: 'review', gaveUp: true, attempts: 8 });
+            batch.set(db.collection('audio_room_close_pending').doc('000pending' + i), { roomId: 'oldRoom123', cfSessionId: 'legacySession' + i, status: 'review', gaveUp: true, attempts: 8, nextAttemptAt: 0 });
+            batch.set(db.collection('audio_room_close_pending').doc('001future' + i), { roomId: 'oldRoom123', cfSessionId: 'futureSession' + i, status: 'retry', mids: ['1'], attempts: 2, nextAttemptAt: clock + 3600000 });
+        }
+        await batch.commit();
+        await withFailingClose(async function () {
+            await handlers.audioRoomEnd({ roomId: x.room }, ctx('hostA'));
+        });
+        const q = await db.collection('audio_room_close_pending').where('roomId', '==', x.room).get();
+        assert.strictEqual(q.size, 1);
+        assert.strictEqual(q.docs[0].data().status, 'retry');
+        assert.strictEqual(q.docs[0].data().nextAttemptAt, clock);
+        sfuCalls = [];
+        const res = await handlers.sweep();
+        assert.strictEqual(res.closes.retried, 1);
+        assert.ok(closedSids().includes(x.media.cfSessionId), 'fresh failure is retried');
+        assert.strictEqual((await db.collection('audio_room_close_pending').where('roomId', '==', x.room).get()).size, 0);
+        assert.strictEqual(await mediaOf(x.room, 'lisA'), null);
+        const idx = JSON.parse(fs.readFileSync(path.join(root, 'firestore.indexes.json'), 'utf8'));
+        assert.ok(idx.indexes.some(function (i) {
+            return i.collectionGroup === 'audio_room_close_pending' && i.queryScope === 'COLLECTION' &&
+                JSON.stringify(i.fields) === JSON.stringify([{ fieldPath: 'status', order: 'ASCENDING' }, { fieldPath: 'nextAttemptAt', order: 'ASCENDING' }]);
+        }), 'composite index declared');
+    });
+
+    await test('N-1 legacy pending records are migrated without blocking retries', async function () {
+        const x = await resetCloses();
+        const batch = db.batch();
+        for (let i = 0; i < 55; i++) {
+            batch.set(db.collection('audio_room_close_pending').doc('000legacy' + i), { roomId: 'oldRoom123', uid: 'old', cfSessionId: 'legacySession' + i, mids: ['1'], gaveUp: true, attempts: 8, nextAtMs: 0 });
+        }
+        batch.set(db.collection('audio_room_close_pending').doc('zzlegacy'), { roomId: x.room, uid: 'legacyUser', cfSessionId: 'legacyRetrySession', mids: ['1'], attempts: 1, nextAtMs: clock });
+        await batch.commit();
+        sfuCalls = [];
+        await handlers.sweep();
+        await handlers.sweep();
+        assert.strictEqual((await db.collection('audio_room_close_review').get()).size, 55);
+        assert.strictEqual((await db.collection('audio_room_close_pending').get()).size, 0);
+        assert.ok(closedSids().includes('legacyRetrySession'));
+    });
+
+    await test('N-2 eighth failed close writes an admin notification and a capped email with only the room id', async function () {
+        const x = await resetCloses();
+        const notes = async function () {
+            return db.collection('admin_notifications').where('type', '==', 'audio_room_close_failed').get();
+        };
+        await withFailingClose(async function () {
+            await mailHandlers.audioRoomEnd({ roomId: x.room }, ctx('hostA'));
+            for (let i = 0; i < 7; i++) {
+                clock += 31 * 60000;
+                await mailHandlers.sweep();
+            }
+            assert.strictEqual((await notes()).size, 0);
+            assert.strictEqual(sentMail.length, 0);
+            clock += 31 * 60000;
+            await mailHandlers.sweep();
+            const first = await notes();
+            assert.strictEqual(first.size, 1);
+            assert.strictEqual(first.docs[0].data().roomId, x.room);
+            assert.strictEqual(first.docs[0].data().read, false);
+            assert.strictEqual(sentMail.length, 1);
+            assert.strictEqual(sentMail[0].to, 'info.603btc@gmail.com');
+            assert.strictEqual(sentMail[0].text, 'Room id: ' + x.room);
+            for (const secret of ['lisA', 'hostA', x.media.cfSessionId]) {
+                assert.ok((sentMail[0].subject + sentMail[0].text).indexOf(secret) === -1);
+            }
+            clock += 31 * 60000;
+            await mailHandlers.sweep();
+            assert.strictEqual(sentMail.length, 1, 'no repeated alert');
+            assert.strictEqual((await notes()).size, 1);
+
+            const g = (await db.collection('audio_room_limits').doc('mail_global').get()).data();
+            assert.strictEqual(g.sent, 1);
+            sentMail = [];
+            const batch = db.batch();
+            for (let i = 0; i < 4; i++) {
+                batch.set(db.collection('audio_room_close_pending').doc('cap' + i), {
+                    roomId: 'capRoom' + i + '123', uid: 'capUser' + i, cfSessionId: 'capSession' + i,
+                    mids: ['1'], attempts: 7, status: 'retry', nextAttemptAt: clock,
+                });
+            }
+            await batch.commit();
+            await mailHandlers.sweep();
+            assert.strictEqual((await notes()).size, 5, 'every give-up notifies admins');
+            assert.strictEqual(sentMail.length, 2, 'one more alert up to the cap, then one capped notice');
+            assert.strictEqual(sentMail[1].subject, 'Audio room: more session close alerts pending');
+            sentMail.forEach(function (m) {
+                assert.ok(/^Room id: capRoom[0-3]123$/.test(m.text), m.text);
+            });
+
+            // A global cap already used by report alerts also suppresses close alerts.
+            sentMail = [];
+            await db.collection('audio_room_limits').doc('mail_reporter_system-audio-close').delete();
+            await db.collection('audio_room_limits').doc('mail_global').set({ windowStartMs: clock, sent: 6, suppressed: 0, noticeSent: true });
+            await db.collection('audio_room_close_pending').doc('globalcap').set({
+                roomId: 'globalRoom123', uid: 'capUser', cfSessionId: 'globalSession', mids: ['1'],
+                attempts: 7, status: 'retry', nextAttemptAt: clock,
+            });
+            await mailHandlers.sweep();
+            assert.strictEqual(sentMail.length, 0, 'shared global cap applies');
+            assert.strictEqual((await notes()).size, 6);
+        });
+    });
+
+    await test('N-3 retention keeps session records with pending or given-up closes', async function () {
+        const x = await resetCloses();
+        const room = x.room;
+        await handlers.audioRoomEnd({ roomId: room }, ctx('hostA'));
+        const pendingSid = 'pendingSession123';
+        const reviewSid = 'reviewSession123';
+        const flaggedSid = 'flaggedSession123';
+        const normalSid = 'normalSession123';
+        await db.collection('audio_room_close_pending').doc('n3pending').set({ roomId: room, uid: 'p1', cfSessionId: pendingSid, mids: ['1'], attempts: 1, status: 'retry', nextAttemptAt: clock });
+        await db.collection('audio_room_close_review').doc('n3review').set({ roomId: room, uid: 'p2', cfSessionId: reviewSid, mids: ['1'], attempts: 8, status: 'review', gaveUp: true });
+        await db.collection('audio_room_media').doc(room + '__p1').set({ roomId: room, uid: 'p1', cfSessionId: pendingSid });
+        await db.collection('audio_room_media').doc(room + '__p2').set({ roomId: room, uid: 'p2', cfSessionId: reviewSid });
+        await db.collection('audio_room_media').doc(room + '__p3').set({ roomId: room, uid: 'p3', cfSessionId: flaggedSid, closePending: true });
+        await db.collection('audio_room_media').doc(room + '__p4').set({ roomId: room, uid: 'p4', cfSessionId: normalSid });
+        for (const sid of [pendingSid, reviewSid, normalSid]) {
+            await db.collection('audio_room_sessions').doc('n3-' + sid).set({ roomId: room, uid: 'p', cfSessionId: sid });
+        }
+        clock += 31 * 86400000;
+        const r = await handlers.retentionSweep();
+        assert.strictEqual(r.rooms, 1);
+        for (const id of ['p1', 'p2', 'p3']) assert.ok(await mediaOf(room, id), id + ' media kept');
+        assert.strictEqual(await mediaOf(room, 'p4'), null, 'ordinary media deleted');
+        assert.strictEqual((await db.collection('audio_room_sessions').doc('n3-' + pendingSid).get()).exists, true);
+        assert.strictEqual((await db.collection('audio_room_sessions').doc('n3-' + reviewSid).get()).exists, true);
+        assert.strictEqual((await db.collection('audio_room_sessions').doc('n3-' + normalSid).get()).exists, false);
+        assert.strictEqual((await db.collection('audio_room_close_pending').doc('n3pending').get()).exists, true);
+        assert.strictEqual((await db.collection('audio_room_close_review').doc('n3review').get()).exists, true);
     });
 
     await test('no network calls were made', async function () {

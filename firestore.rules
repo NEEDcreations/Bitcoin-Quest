@@ -1786,6 +1786,12 @@ service cloud.firestore {
     match /audio_room_close_pending/{docId} {
       allow read, write: if false;
     }
+    // Cloudflare closes that exhausted their retries. Admins may read; nobody
+    // writes from a client.
+    match /audio_room_close_review/{docId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
     // Legal: Agree taps are server-only.
     match /audio_room_agreements/{uid} {
       allow read, write: if false;

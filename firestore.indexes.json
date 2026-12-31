@@ -3267,6 +3267,20 @@
       ]
     },
     {
+      "collectionGroup": "audio_room_close_pending",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "status",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "nextAttemptAt",
+          "order": "ASCENDING"
+        }
+      ]
+    },
+    {
       "collectionGroup": "audio_rooms",
       "queryScope": "COLLECTION",
       "fields": [

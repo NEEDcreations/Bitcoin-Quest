@@ -510,9 +510,74 @@ function createAudioRoomHandlers(deps) {
             cfSessionId: sid,
             mids: knownMids(m).filter(Boolean).map(String),
             attempts: Number(m.closeAttempts) || 0,
-            nextAtMs: nowFn(),
+            status: 'retry',
+            nextAttemptAt: nowFn(),
             updatedAtMs: nowFn(),
+            nextAtMs: FV.delete(),
+            gaveUp: FV.delete(),
         }, { merge: true });
+    }
+
+    // Move an exhausted close to the admin review collection and notify admins
+    // in one transaction, then send the capped alert email.
+    async function giveUpClose(ref, attempts, nowMs) {
+        const moved = await db.runTransaction(async function (tx) {
+            const cur = await tx.get(ref);
+            if (!cur.exists) return null;
+            const m = cur.data() || {};
+            const roomId = String(m.roomId || '');
+            tx.set(db.collection('audio_room_close_review').doc(ref.id), {
+                roomId: roomId,
+                uid: String(m.uid || ''),
+                cfSessionId: String(m.cfSessionId || ''),
+                mids: Array.isArray(m.mids) ? m.mids : [],
+                attempts: attempts,
+                status: 'review',
+                gaveUp: true,
+                givenUpAtMs: nowMs,
+                updatedAtMs: nowMs,
+            });
+            const noteId = 'audio_room_close_' + crypto.createHash('sha256').update(ref.id).digest('hex').slice(0, 32);
+            tx.set(db.collection(COL.adminNotifications).doc(noteId), {
+                type: 'audio_room_close_failed',
+                urgent: true,
+                text: 'A Cloudflare audio session could not be closed after ' + attempts + ' retries. Room id: ' + roomId + '. Review it in audio_room_close_review.',
+                roomId: roomId,
+                reviewId: ref.id,
+                createdAt: FV.serverTimestamp(),
+                read: false,
+            });
+            tx.delete(ref);
+            return { roomId: roomId };
+        });
+        if (moved) {
+            console.warn('[audioRooms] close gave up after ' + attempts + ' retries, room ' + moved.roomId);
+            await sendReportAlert({ closeFailed: true, roomId: moved.roomId, reporterUid: 'system-audio-close', nowMs: nowMs });
+        }
+        return !!moved;
+    }
+
+    // Records written before status/nextAttemptAt existed still carry nextAtMs.
+    async function migrateLegacyCloses(nowMs) {
+        const legacy = await db.collection('audio_room_close_pending').orderBy('nextAtMs').limit(50).get();
+        for (const doc of legacy.docs) {
+            const m = doc.data() || {};
+            if (m.gaveUp === true) {
+                await giveUpClose(doc.ref, Number(m.attempts) || CLOSE_RETRY_MAX, nowMs);
+            } else {
+                await db.runTransaction(async function (tx) {
+                    const cur = await tx.get(doc.ref);
+                    if (!cur.exists) return;
+                    const c = cur.data() || {};
+                    if (c.nextAtMs === undefined) return;
+                    tx.update(doc.ref, {
+                        status: 'retry',
+                        nextAttemptAt: Number(c.nextAtMs) || 0,
+                        nextAtMs: FV.delete(),
+                    });
+                });
+            }
+        }
     }
     async function closeParticipantSession(roomId, uid) {
         const media = await readMedia(roomId, uid);
@@ -559,12 +624,16 @@ function createAudioRoomHandlers(deps) {
     }
     async function retryFailedCloses() {
         const nowMs = nowFn();
-        const snap = await db.collection('audio_room_close_pending').limit(50).get();
+        try { await migrateLegacyCloses(nowMs); } catch (e) { console.warn('[audioRooms] legacy close migration failed'); }
+        const snap = await db.collection('audio_room_close_pending')
+            .where('status', '==', 'retry')
+            .where('nextAttemptAt', '<=', nowMs)
+            .orderBy('nextAttemptAt', 'asc')
+            .limit(50).get();
         let retried = 0;
         let stillFailing = 0;
         for (const doc of snap.docs) {
             const m = doc.data() || {};
-            if (m.gaveUp === true || Number(m.nextAtMs) > nowMs) continue;
             retried++;
             const closed = await closeAllTracks(m.cfSessionId, Array.isArray(m.mids) ? m.mids : []);
             if (closed) {
@@ -579,13 +648,12 @@ function createAudioRoomHandlers(deps) {
                 const attempts = (Number(m.attempts) || 0) + 1;
                 stillFailing++;
                 if (attempts >= CLOSE_RETRY_MAX) {
-                    // Bounded retries: stop retrying, keep the record for review.
-                    await doc.ref.set({ attempts: attempts, gaveUp: true, updatedAtMs: nowMs }, { merge: true });
-                    console.warn('[audioRooms] close gave up after ' + attempts + ' retries, room ' + String(m.roomId || ''));
+                    // Bounded retries: move to admin review and alert.
+                    await giveUpClose(doc.ref, attempts, nowMs);
                     continue;
                 }
                 const delay = Math.min(30 * 60 * 1000, 60 * 1000 * Math.pow(2, Math.min(attempts, 5)));
-                await doc.ref.set({ attempts: attempts, nextAtMs: nowMs + delay, updatedAtMs: nowMs }, { merge: true });
+                await doc.ref.set({ status: 'retry', attempts: attempts, nextAttemptAt: nowMs + delay, updatedAtMs: nowMs }, { merge: true });
                 console.warn('[audioRooms] close still failing', String(m.roomId || ''));
             }
         }
@@ -1580,7 +1648,11 @@ function createAudioRoomHandlers(deps) {
             if (!decision.ok) {
                 if (decision.sendNotice) {
                     try {
-                    await sendMail({
+                    await sendMail(info.closeFailed ? {
+                        to: MAIL_TO,
+                        subject: 'Audio room: more session close alerts pending',
+                        text: 'Room id: ' + info.roomId,
+                    } : {
                         to: MAIL_TO,
                         subject: 'Audio room reports: more reports pending',
                         text: 'More reports pending: ' + decision.suppressed + ' audio room report alert(s) were not emailed because of the hourly email cap.\n'
@@ -1608,7 +1680,11 @@ function createAudioRoomHandlers(deps) {
             if (decision.skippedBefore > 0) lines.push(decision.skippedBefore + ' earlier audio room report alert(s) were not emailed because of the hourly email cap. See the reports queue.');
             lines.push('Review it in the admin reports queue.');
             try {
-                await sendMail({
+                await sendMail(info.closeFailed ? {
+                    to: MAIL_TO,
+                    subject: 'Audio room: Cloudflare session close needs review',
+                    text: 'Room id: ' + info.roomId,
+                } : {
                     to: MAIL_TO,
                     subject: (info.urgent ? '[URGENT] ' : '') + 'Audio room report: ' + info.reason,
                     text: lines.join('\n'),
@@ -1618,7 +1694,7 @@ function createAudioRoomHandlers(deps) {
                 await queueFailedAlert(info);
                 return { sent: false, why: 'error' };
             }
-            if (decision.carried > 0 || decision.skippedBefore > 0) await globalRef.set({ digestPending: false }, { merge: true });
+            if (!info.closeFailed && (decision.carried > 0 || decision.skippedBefore > 0)) await globalRef.set({ digestPending: false }, { merge: true });
             return { sent: true };
         } catch (e) {
             console.warn('[audioRooms] report email failed:', e && e.message);
@@ -1848,10 +1924,25 @@ function createAudioRoomHandlers(deps) {
                 await deleteDocs(kids.docs);
                 out.roomDocs += kids.size;
             }
+            // Keep records whose Cloudflare close is still pending or waiting
+            // for admin review, so an unresolved session is not forgotten.
+            const unresolved = new Set();
+            for (const c of ['audio_room_close_pending', 'audio_room_close_review']) {
+                const closes = await db.collection(c).where('roomId', '==', doc.id).get();
+                closes.docs.forEach(function (k) {
+                    const sid = (k.data() || {}).cfSessionId;
+                    if (sid) unresolved.add(String(sid));
+                });
+            }
             for (const col of [COL.media, COL.sessions]) {
                 const kids = await db.collection(col).where('roomId', '==', doc.id).limit(500).get();
-                await deleteDocs(kids.docs);
-                out.roomDocs += kids.size;
+                const removable = kids.docs.filter(function (k) {
+                    const x = k.data() || {};
+                    if (col === COL.media && x.closePending === true) return false;
+                    return !(x.cfSessionId && unresolved.has(String(x.cfSessionId)));
+                });
+                await deleteDocs(removable);
+                out.roomDocs += removable.length;
             }
             const bans = await db.collection(COL.bans).where('roomId', '==', doc.id).limit(500).get();
             await deleteDocs(bans.docs);

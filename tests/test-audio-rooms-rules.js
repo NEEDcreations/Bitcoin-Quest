@@ -187,6 +187,28 @@ async function main() {
         await assertFails(setDoc(doc(adult, 'audio_room_agreements', 'adult1'), { consumed: false }));
     });
 
+    await check('N-1 close review records are admin-read only; pending closes stay server-only', async function () {
+        const adm = env.authenticatedContext('adminU', { admin: true }).firestore();
+        await env.withSecurityRulesDisabled(async function (c) {
+            const dd = c.firestore();
+            await setDoc(doc(dd, 'audio_room_close_review', 'room1__adult1'), { roomId: 'room1', uid: 'adult1', cfSessionId: 'sessX' });
+            await setDoc(doc(dd, 'audio_room_close_pending', 'room1__adult1'), { roomId: 'room1', uid: 'adult1', cfSessionId: 'sessX', status: 'retry' });
+        });
+        await assertSucceeds(getDoc(doc(adm, 'audio_room_close_review', 'room1__adult1')));
+        await assertSucceeds(getDocs(collection(adm, 'audio_room_close_review')));
+        for (const c of [adult, listener, kid, anon]) {
+            await assertFails(getDoc(doc(c, 'audio_room_close_review', 'room1__adult1')));
+            await assertFails(getDocs(collection(c, 'audio_room_close_review')));
+        }
+        for (const c of [adm, adult, anon]) {
+            await assertFails(setDoc(doc(c, 'audio_room_close_review', 'new1'), { roomId: 'room1' }));
+            await assertFails(updateDoc(doc(c, 'audio_room_close_review', 'room1__adult1'), { reviewed: true }));
+            await assertFails(deleteDoc(doc(c, 'audio_room_close_review', 'room1__adult1')));
+        }
+        await assertFails(getDoc(doc(adm, 'audio_room_close_pending', 'room1__adult1')));
+        await assertFails(getDoc(doc(adult, 'audio_room_close_pending', 'room1__adult1')));
+    });
+
     await env.cleanup();
     console.log('\n' + passed + ' passed, ' + failed + ' failed');
     process.exit(failed ? 1 : 0);
