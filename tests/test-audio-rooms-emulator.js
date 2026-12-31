@@ -1329,6 +1329,30 @@ async function main() {
         assert.ok(closedSids().includes(media.cfSessionId), 'stale participant session closed');
     });
 
+    await test('M-1b close retries are bounded and then logged as given up', async function () {
+        await clearAll();
+        await enable();
+        await adults(['hostA', 'lisA']);
+        const room = await makeRoom('hostA');
+        await join('lisA', room);
+        const media = await mediaOf(room, 'lisA');
+        sfuTracks[media.cfSessionId] = [{ mid: '1', status: 'active' }];
+        const orig = mockSfu.closeTracks;
+        mockSfu.closeTracks = async function () { throw new Error('close failed'); };
+        await handlers.audioRoomEnd({ roomId: room }, ctx('hostA'));
+        for (let i = 0; i < 12; i++) {
+            clock += 31 * 60 * 1000;
+            await handlers.sweep();
+        }
+        const pending = await db.collection('audio_room_close_pending').get();
+        assert.ok(pending.size >= 1);
+        pending.docs.forEach(function (d) {
+            assert.strictEqual(d.data().gaveUp, true);
+            assert.strictEqual(d.data().attempts, 8);
+        });
+        mockSfu.closeTracks = orig;
+    });
+
     await test('no network calls were made', async function () {
         assert.deepStrictEqual(blockedHosts, []);
     });

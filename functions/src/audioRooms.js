@@ -94,6 +94,7 @@ const NOTE_MAX = 300;
 const SDP_MAX = 64000;
 const JOIN_TOKEN_TTL_MS = 60 * 60 * 1000; // 1 hour, also capped at the room's end time // capped at the room's end time
 const REACTION_TTL_MS = 60 * 1000;
+const CLOSE_RETRY_MAX = 8;
 // Legal: Agree tap before every room start or join.
 const AGREEMENT_VERSION = 'audio-rooms-phase1-v1';
 const AGREEMENT_TTL_MS = 10 * 60 * 1000;
@@ -563,7 +564,7 @@ function createAudioRoomHandlers(deps) {
         let stillFailing = 0;
         for (const doc of snap.docs) {
             const m = doc.data() || {};
-            if (Number(m.nextAtMs) > nowMs) continue;
+            if (m.gaveUp === true || Number(m.nextAtMs) > nowMs) continue;
             retried++;
             const closed = await closeAllTracks(m.cfSessionId, Array.isArray(m.mids) ? m.mids : []);
             if (closed) {
@@ -576,9 +577,15 @@ function createAudioRoomHandlers(deps) {
                 }
             } else {
                 const attempts = (Number(m.attempts) || 0) + 1;
+                stillFailing++;
+                if (attempts >= CLOSE_RETRY_MAX) {
+                    // Bounded retries: stop retrying, keep the record for review.
+                    await doc.ref.set({ attempts: attempts, gaveUp: true, updatedAtMs: nowMs }, { merge: true });
+                    console.warn('[audioRooms] close gave up after ' + attempts + ' retries, room ' + String(m.roomId || ''));
+                    continue;
+                }
                 const delay = Math.min(30 * 60 * 1000, 60 * 1000 * Math.pow(2, Math.min(attempts, 5)));
                 await doc.ref.set({ attempts: attempts, nextAtMs: nowMs + delay, updatedAtMs: nowMs }, { merge: true });
-                stillFailing++;
                 console.warn('[audioRooms] close still failing', String(m.roomId || ''));
             }
         }

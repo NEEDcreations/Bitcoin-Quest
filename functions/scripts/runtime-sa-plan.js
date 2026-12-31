@@ -67,7 +67,7 @@ const BATCHES = [
     { name: 'account security: TOTP, username, email change, delete', fns: ['totpSetup', 'totpVerify', 'totpCheck', 'totpDisable', 'totpStepUp', 'regenerateRecoveryCodes', 'recordKnownPhoneFactor', 'adminResetSecondFactor', 'setUsername', 'prepareEmailChange', 'syncEmailChange', 'confirmAccountLink', 'deleteAccount'] },
     { name: 'Premium checkout: Stripe + BTCPay (no NWC; staging first)', fns: ['claimPremiumByEmail', 'createPremiumCheckout', 'createPremiumPortal', 'premiumPublicCheckout', 'premiumStripeWebhook', 'premiumBtcpayWebhook'] },
     { name: 'Citadel Spark survey (gen1 callable)', fns: ['submitSurvey'] },
-    { name: 'audio rooms SFU callables (gen1)', fns: ['audioRoomJoin', 'audioRoomLeave', 'audioRoomMute', 'audioRoomRemove', 'audioRoomSignal'] },
+    { name: 'audio rooms SFU callables (gen1)', fns: ['audioRoomJoin', 'audioRoomLeave', 'audioRoomMute', 'audioRoomRemove', 'audioRoomSignal', 'audioRoomEnd', 'audioRoomHeartbeat', 'audioRoomList', 'audioRoomCreate', 'audioRoomSweep', 'audioRoomRetention'] },
     { name: 'wallet / NWC (last)', fns: ['getFaucetStats', 'confirmTipSent', 'adminResolveCipherSatsClaim', 'resetLightningAddressOnce', 'claimSats', 'claimCipherSats', 'claimCipherWin', 'claimFavorBlock', 'tctvDripTick'] },
 ];
 
