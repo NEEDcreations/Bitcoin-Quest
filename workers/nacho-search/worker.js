@@ -37,10 +37,13 @@ var nacho_ai_worker_default = {
     const url = new URL(request.url);
     const path = url.pathname;
     // CORS: allow Authorization (signed-in users) and echo only allowlisted origins.
-    // /btc-data and /btc-candles responses are edge-cached, so they keep the fixed prod origin.
+    // Staging origins (dev.bitcoineducation.quest, bq-staging.pages.dev and its previews)
+    // are allowlisted too. /btc-data and /btc-candles responses are edge-cached under one
+    // key, so a cached copy gets the current request's CORS headers re-applied below.
     const reqOrigin = request.headers.get("Origin") || "";
-    const allowedOrigin = /^https:\/\/(www\.)?bitcoineducation\.quest$|^https:\/\/bitcoin-education-archive(--[a-z0-9-]+)?\.(web\.app|firebaseapp\.com)$|^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(reqOrigin);
-    const echoOrigin = allowedOrigin && path !== "/btc-data" && path !== "/btc-candles";
+    const allowedOrigin = /^https:\/\/(www\.)?bitcoineducation\.quest$|^https:\/\/dev\.bitcoineducation\.quest$|^https:\/\/([a-z0-9-]+\.)?bq-staging\.pages\.dev$|^https:\/\/bitcoin-education-archive(--[a-z0-9-]+)?\.(web\.app|firebaseapp\.com)$|^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(reqOrigin);
+    const cachedPath = path === "/btc-data" || path === "/btc-candles";
+    const echoOrigin = allowedOrigin && !cachedPath;
     const corsHeaders = {
       "Access-Control-Allow-Origin": echoOrigin ? reqOrigin : "https://bitcoineducation.quest",
       "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
@@ -65,10 +68,10 @@ var nacho_ai_worker_default = {
       return handleAI(request, env, corsHeaders);
     }
     if (path === "/btc-data") {
-      return handleBtcData(request, env, corsHeaders);
+      return withRequestCors(await handleBtcData(request, env, corsHeaders), allowedOrigin, reqOrigin);
     }
     if (path === "/btc-candles") {
-      return handleBtcCandles(request, env, corsHeaders);
+      return withRequestCors(await handleBtcCandles(request, env, corsHeaders), allowedOrigin, reqOrigin);
     }
     return new Response(JSON.stringify({ error: "Not found" }), {
       status: 404,
@@ -143,6 +146,17 @@ async function loadBtcSnapshot() {
   return _btcInflight;
 }
 __name(loadBtcSnapshot, "loadBtcSnapshot");
+// The edge cache stores one copy per path, including the CORS headers of whichever
+// origin filled it. Re-apply this request's CORS headers so an allowed origin (for
+// example staging) is never served another origin's Access-Control-Allow-Origin.
+function withRequestCors(response, allowedOrigin, reqOrigin) {
+  if (!allowedOrigin) return response;
+  const out = new Response(response.body, response);
+  out.headers.set("Access-Control-Allow-Origin", reqOrigin);
+  out.headers.set("Vary", "Origin");
+  return out;
+}
+__name(withRequestCors, "withRequestCors");
 async function handleBtcData(request, env, corsHeaders) {
   const cache = caches.default;
   const cacheUrl = new URL(request.url);
@@ -515,7 +529,7 @@ async function handleAI(request, env, corsHeaders) {
     const data = marketIntents.length ? await loadBtcSnapshot() : null;
     const result = await answerTurn({ question, history, referenceBlock, eli5, mode }, { data, aiRun });
 
-    let answer = await stripLinks(String(result && result.answer || ''));
+    let answer = await stripLinks(String(tctvCh22Copy(result && result.answer) || ''));
     if (/nice try/i.test(answer)) return silentResponse(corsHeaders);
     const oc = await checkOutput(answer, { kids: minor, canary });
     if (!oc.ok || !answer) return silentResponse(corsHeaders);
@@ -570,6 +584,19 @@ async function handleAI(request, env, corsHeaders) {
   }
 }
 __name(handleAI, "handleAI");
+// TCTV channel 22 "BQ Originals" (Premium only) ships with Premium on Jan 3,
+// 2027. Until Jan 3, 2027 12:00 AM ET, Nacho keeps saying 21 channels.
+const TCTV_CH22_LAUNCH_MS = Date.parse('2027-01-03T05:00:00.000Z');
+function tctvCh22Copy(answer, nowMs) {
+  if (typeof answer !== 'string' || answer.indexOf('21 channels') === -1) return answer;
+  const now = typeof nowMs === 'number' ? nowMs : Date.now();
+  if (now < TCTV_CH22_LAUNCH_MS) return answer;
+  return answer
+    .replace(/across 21 channels\./g, 'across 22 channels, including channel 22, BQ Originals, which is for Premium members.')
+    .replace(/21 channels of/g, '22 channels of')
+    .replace(/21 channels/g, '22 channels');
+}
+
 export {
   NachoGuardDO,
   nacho_ai_worker_default as default

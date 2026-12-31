@@ -596,6 +596,17 @@
         return !!(user && user.premium && user.premium.active === true);
     }
 
+    // No Ads applies only to paid, non-admin Premium. Uses the shared client
+    // helper (hasPremiumPerk in utils.js) when loaded; the admin exclusion is
+    // kept here as well, so an admin never loses ads either way.
+    function premiumNoAdsApplies(user) {
+        if (isAdminAccount()) return false;
+        try {
+            if (root && typeof root.hasPremiumPerk === 'function') return root.hasPremiumPerk('noAds', user) === true;
+        } catch (e) {}
+        return isPremiumAccount(user);
+    }
+
     // Same flag the rest of the app uses (settleAdminClaim in ranking.js
     // after getIdTokenResult). A user-doc admin/role field is ignored.
     function isAdminAccount() {
@@ -1106,7 +1117,7 @@
             reason = 'kids';
         } else if (isClassroomAccount(user)) {
             reason = 'classroom';
-        } else if (isPremiumAccount(user) && !admin) {
+        } else if (premiumNoAdsApplies(user)) {
             reason = 'premium';
         } else if (guest && visitor && visitor.state === 'blocked') {
             reason = visitor.reason === 'geo' || visitor.reason === 'kids-surface' ? 'guest' : visitor.reason;
@@ -1138,7 +1149,7 @@
         // out, so holdout logging counts only eligible (18+) users.
         // Admins skip holdout and the Premium no-ads perk, so a signed-in
         // adult admin is counted in the ads group when otherwise eligible.
-        if (!unknown && !tctv && !guest && adult && !isKidsAccount(user) && !isClassroomAccount(user) && !(isPremiumAccount(user) && !admin) && !geoBlocked) {
+        if (!unknown && !tctv && !guest && adult && !isKidsAccount(user) && !isClassroomAccount(user) && !(premiumNoAdsApplies(user)) && !geoBlocked) {
             experimentGroup = holdout ? 'holdout' : 'ads';
             if (holdout) reason = 'holdout';
             else if (!show) reason = reason || (kidsSurface ? 'kids-surface' : (sensitive ? 'sensitive' : 'surface'));

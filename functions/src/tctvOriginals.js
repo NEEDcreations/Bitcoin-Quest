@@ -1,6 +1,6 @@
 'use strict';
 
-// Bitcoin Quest Originals hosted on Cloudflare Stream.
+// Bitcoin Quest Originals hosted on Cloudflare R2.
 // These video ids count toward the 10-minute daily task and lifetime
 // watch badges, along with YouTube videos on Timechain TV. The TCTV
 // pot, when it is enabled, still uses Originals only. YouTube ids never
@@ -11,7 +11,13 @@ const MIN_DURATION_SECONDS_FOR_TASK = 600;
 
 // Each entry: { id, title, durationSeconds, rights: '603BTC' | 'BQ' | 'written' }
 // Empty until an Original is published with 603BTC/BQ or written rights.
-const ORIGINALS = [];
+const ORIGINALS = [
+    {"id": "bq-originals-01", "title": "What Bitcoin Is, and the Whitepaper", "durationSeconds": 635, "rights": "BQ", "mediaUrl": "https://media.bitcoineducation.quest/originals/v1/bitcoin-quest-originals-01-what-bitcoin-is-and-the-whitepaper.mp4", "captionsVtt": "https://media.bitcoineducation.quest/originals/v1/bitcoin-quest-originals-01-what-bitcoin-is-and-the-whitepaper.en.vtt"},
+    {"id": "bq-originals-02", "title": "21 Million, and Why Bitcoin Only", "durationSeconds": 674, "rights": "BQ", "mediaUrl": "https://media.bitcoineducation.quest/originals/v1/bitcoin-quest-originals-02-twenty-one-million-and-why-bitcoin-only.mp4", "captionsVtt": "https://media.bitcoineducation.quest/originals/v1/bitcoin-quest-originals-02-twenty-one-million-and-why-bitcoin-only.en.vtt"},
+    {"id": "bq-originals-03", "title": "Nodes Check the Rules; Mining Secures Them", "durationSeconds": 621, "rights": "BQ", "mediaUrl": "https://media.bitcoineducation.quest/originals/v1/bitcoin-quest-originals-03-nodes-check-the-rules-mining-secures-them.mp4", "captionsVtt": "https://media.bitcoineducation.quest/originals/v1/bitcoin-quest-originals-03-nodes-check-the-rules-mining-secures-them.en.vtt"},
+    {"id": "bq-originals-04", "title": "Lightning, and How a Lightning Node Works", "durationSeconds": 634, "rights": "BQ", "mediaUrl": "https://media.bitcoineducation.quest/originals/v1/bitcoin-quest-originals-04-lightning-and-how-a-lightning-node-works.mp4", "captionsVtt": "https://media.bitcoineducation.quest/originals/v1/bitcoin-quest-originals-04-lightning-and-how-a-lightning-node-works.en.vtt"},
+    {"id": "bq-originals-05", "title": "Hold Your Own Keys, and Privacy", "durationSeconds": 655, "rights": "BQ", "mediaUrl": "https://media.bitcoineducation.quest/originals/v1/bitcoin-quest-originals-05-hold-your-own-keys-and-privacy.mp4", "captionsVtt": "https://media.bitcoineducation.quest/originals/v1/bitcoin-quest-originals-05-hold-your-own-keys-and-privacy.en.vtt"}
+];
 
 const TASK_CARD = 'Watch 10 minutes of Timechain TV today to earn 100 XP and 1 OrangeTix. YouTube videos and Bitcoin Quest Originals both count.';
 const TERMS_REWARDS = 'Timechain TV daily task: earned by watching Timechain TV, including YouTube videos on Timechain TV and Bitcoin Quest Originals we host. Rewards are fixed, capped daily, and require active playback.';

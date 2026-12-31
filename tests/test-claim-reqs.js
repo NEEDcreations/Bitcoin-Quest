@@ -50,7 +50,21 @@ test('exempt only when Auth creation is strictly before the start', () => {
     assert.deepStrictEqual(claimReqs.missingItems({ created: START + 999 }, START - 1), []);
 });
 
-test('a new account is missing each stamp until the server writes it', () => {
+// These checks cover both an empty and a populated Originals library.
+function testWithEmptyOriginals(name, fn) {
+    test(name, () => {
+        const originals = require('../functions/src/tctvOriginals');
+        assert.strictEqual(originals.count(), 5);
+        const published = originals.ORIGINALS.splice(0, originals.ORIGINALS.length);
+        try {
+            fn();
+        } finally {
+            originals.ORIGINALS.splice(0, originals.ORIGINALS.length, ...published);
+        }
+    });
+}
+
+testWithEmptyOriginals('a new account is missing each stamp until the server writes it', () => {
     const originals = require('../functions/src/tctvOriginals');
     assert.strictEqual(originals.taskEnabled(), false);
     assert.strictEqual(originals.dailyTaskEnabled(), true);
@@ -78,7 +92,7 @@ test('a new account is missing each stamp until the server writes it', () => {
     }
 });
 
-test('a server-written lesson or quiz still satisfies the anti-bot step', () => {
+testWithEmptyOriginals('a server-written lesson or quiz still satisfies the anti-bot step', () => {
     const originals = require('../functions/src/tctvOriginals');
     assert.strictEqual(originals.taskEnabled(), false);
     assert.strictEqual(originals.dailyTaskEnabled(), true);
@@ -218,7 +232,7 @@ test('claimSats decides from Auth creation time and returns the missing list', (
     assert.ok(!index.includes('assessReward'));
     assert.ok(!index.includes('logReferralVisit'));
     assert.ok(!index.includes('claimReqVisit'));
-    assert.strictEqual((index.match(/enforceAppCheck:\s*true/g) || []).length, 17);
+    assert.strictEqual((index.match(/enforceAppCheck:\s*true/g) || []).length, 29);
 });
 
 test('watch heartbeat stamps server-side only and no referral-visit pieces remain', () => {

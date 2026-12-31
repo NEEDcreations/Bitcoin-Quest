@@ -24,10 +24,15 @@ const names = Object.keys(endpoints);
 const secretBound = names.filter(function (n) { return endpoints[n].secrets.length > 0; }).sort();
 const manifest = Object.keys(RUNTIME_SERVICE_ACCOUNTS).sort();
 
-test('manifest lists exactly the secret-bound exports (61)', function () {
-    assert.deepStrictEqual(manifest, secretBound);
-    assert.strictEqual(manifest.length, 61);
-    assert.strictEqual(secretBound.length, 61);
+test('manifest lists exactly the secret-bound exports (plus any feature-flagged optional unexported)', function () {
+    const unexported = manifest.filter(function (n) { return secretBound.indexOf(n) === -1; });
+    unexported.forEach(function (n) {
+        assert.ok(planMod.OPTIONAL_EXPORTS.indexOf(n) !== -1, 'non-optional manifest function missing from exports: ' + n);
+        assert.strictEqual(endpoints[n], undefined, n + ' must not be exported without secrets');
+    });
+    const exportedManifest = manifest.filter(function (n) { return unexported.indexOf(n) === -1; });
+    assert.deepStrictEqual(exportedManifest, secretBound);
+    assert.strictEqual(manifest.length, 68);
 });
 
 const HOLDOVER = ['regenerateRecoveryCodes', 'totpCheck', 'totpSetup', 'totpStepUp'];
@@ -331,6 +336,38 @@ test('runtime-sa-plan refuses BQ_BACKUP_BUCKET when the project is live', functi
     assert.strictEqual(planMod.projectIdFrom(['--project=bitcoin-education-archive'], { GCLOUD_PROJECT: 'bitcoin-quest-staging' }), 'bitcoin-education-archive');
     assert.strictEqual(planMod.projectIdFrom([], { GCLOUD_PROJECT: 'bitcoin-quest-staging' }), 'bitcoin-quest-staging');
     assert.strictEqual(planMod.projectIdFrom([], {}), 'bitcoin-education-archive');
+});
+
+
+test('buildPlan: optional unexported BTCPay fns pass; missing exported fn or wrong SA still throws', function () {
+    // 1. Flag off: both premiumBtcpayWebhook and checkPremiumBitcoinPayment omitted passes.
+    const withoutBtc = Object.assign({}, endpoints);
+    delete withoutBtc.premiumBtcpayWebhook;
+    delete withoutBtc.checkPremiumBitcoinPayment;
+    const p = planMod.buildPlan(withoutBtc);
+    assert.strictEqual(p.functions.premiumBtcpayWebhook, undefined);
+    assert.strictEqual(p.functions.checkPremiumBitcoinPayment, undefined);
+    p.batches.forEach(function (b) {
+        assert.strictEqual(b.fns.indexOf('premiumBtcpayWebhook'), -1);
+        assert.strictEqual(b.fns.indexOf('checkPremiumBitcoinPayment'), -1);
+    });
+
+    // 2. Exported secret-bound function missing from manifest still throws.
+    const withUnknown = Object.assign({}, withoutBtc, {
+        unlistedSecretFn: { gen: 1, trigger: 'callable', secrets: ['STRIPE_SECRET_KEY'], serviceAccount: 'fn-unlisted@bitcoin-education-archive.iam.gserviceaccount.com' },
+    });
+    assert.throws(function () { planMod.buildPlan(withUnknown); }, /missing from runtime SA manifest: unlistedSecretFn/);
+
+    // Non-optional manifest function missing from exports still throws.
+    const missingRequired = Object.assign({}, withoutBtc);
+    delete missingRequired.claimSats;
+    assert.throws(function () { planMod.buildPlan(missingRequired); }, /manifest function is not exported: claimSats/);
+
+    // 3. Exported function with wrong service account still throws.
+    const wrongSa = Object.assign({}, withoutBtc, {
+        claimSats: Object.assign({}, endpoints.claimSats, { serviceAccount: 'wrong-sa@bitcoin-education-archive.iam.gserviceaccount.com' }),
+    });
+    assert.throws(function () { planMod.buildPlan(wrongSa); }, /wrong service account for claimSats/);
 });
 
 console.log('\n' + passed + ' passed, ' + failed + ' failed');

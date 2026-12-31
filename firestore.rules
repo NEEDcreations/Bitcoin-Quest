@@ -234,7 +234,9 @@ service cloud.firestore {
         'lastTriviaDate', 'lastPollDate', 'lastQuestDate', 'triviaStreak',
         'purpleTickets', 'blueTickets', 'pollDays',
         'chatCount', 'dmCount', 'beatsUploads', 'articlesPublished',
-        'pvpPlayed', 'pvpBestStreak', 'ciphersSolved', 'sfHashes', 'sfBlockSolver', 'sfContributions',
+        'pvpPlayed', 'pvpBestStreak', 'ciphersSolved',
+        // Badge-only PvP totals (public matches only). settlePvpMatch only.
+        'pvpBadgeWins', 'pvpBadgeWinStreak', 'pvpBadgeBestStreak', 'sfHashes', 'sfBlockSolver', 'sfContributions',
         'questDays', 'plebTalkSessions', 'tctvWatchDays', 'tctvLifetimeSeconds', 'sparkCitizenCount', 'giftsSent', 'onboardingComplete',
         'lastShoutoutAt', 'predCorrect', 'predTotal', 'predLastResult',
         'flexTotals', 'flexAllDays', 'triviaCorrect', 'triviaStreakDay',
@@ -265,11 +267,17 @@ service cloud.firestore {
         'rankTag',
         // Faction race end prizes (server-only; onFactionTotalsWritten awards)
         'factionRaceBadges', 'factionChampionUntil', 'factionChampionFlair',
+        // Citadel shop state { stages, lessonParts, lessonBuilt }. citadelShop callables only.
+        'citadel',
         // Age confirmation. confirmAge18 / confirmAgeUnder18 callables only.
         'over18', 'over18ConfirmedAt', 'ageConfirmed18', 'ageConfirmed18At',
         'ageConfirmBlocked', 'ageUnder18', 'ageUnder18At', 'guardianOk', 'guardianOkAt',
         // One-time daily-streak restore flag (server only; RLDA-92).
-        'outageStreakRestoredAt'
+        'outageStreakRestoredAt',
+        // Premium perks (server only): monthly streak freeze record, written by
+        // recordDailyVisit, and the Premium / Founders' flair, written by
+        // premium.js and recordDailyVisit. A client must not grant itself either.
+        'premiumStreakFreezes', 'premiumFlair'
       ];
     }
 
@@ -1513,6 +1521,7 @@ service cloud.firestore {
         allow read: if request.auth != null
                     && dmMemberOfValidConvo();
         allow create: if clientWritesOk() && (request.auth != null
+                      && messageId != 'nacho-buddy-welcome'
                       && !request.auth.token.firebase.sign_in_provider.matches('anonymous')
                       && dmMemberOfValidConvo()
                       && seedLockFree()
@@ -1535,8 +1544,19 @@ service cloud.firestore {
     match /reports/{reportId} {
       allow read: if request.auth != null
                   && isAdmin();
-      allow create: if clientWritesOk() && (request.auth != null
-                    && request.resource.data.reporterUid == request.auth.uid);
+      // Every report (profile, chat, guild, private room) is written only by
+      // the server, which applies the per-player report limits.
+      allow create, update, delete: if false;
+    }
+
+    // Report dedupe markers. Server only.
+    match /report_dedupe/{docId} {
+      allow read, write: if false;
+    }
+
+    // Report alert markers. Server only.
+    match /report_alert_state/{reportId} {
+      allow read, write: if false;
     }
 
     // =============================================
@@ -1639,6 +1659,61 @@ service cloud.firestore {
                     && docId == request.auth.uid);
     }
 
+    // Private PvP rooms (Premium perk). Every write is server-side
+    // (pvpRoomCreate, pvpRoomJoin, pvpRoomLeave, pvpRoomClose, pvpRoomKick,
+    // pvpRoomReady, pvpRoomSendMessage): clients cannot create a room, take
+    // ownership, add members, post messages or plant a waiting entry.
+    // Members (and admins) can read.
+    function pvpRoomMember(roomId) {
+      return request.auth != null
+        && request.auth.uid in get(/databases/$(database)/documents/pvp_private_rooms/$(roomId)).data.get('memberUids', []);
+    }
+    match /pvp_private_rooms/{roomId} {
+      allow read: if request.auth != null
+                  && (isAdmin() || request.auth.uid in resource.data.get('memberUids', []));
+      allow write: if false;
+
+      match /messages/{messageId} {
+        allow read: if isAdmin() || pvpRoomMember(roomId);
+        allow write: if false;
+      }
+
+      // Room battle queue. pvpRoomReady writes and deletes entries. A member
+      // may only bump lastSeen on their own entry, no faster than every 4s.
+      match /lobby/{uid} {
+        allow read: if isAdmin() || pvpRoomMember(roomId);
+        allow create, delete: if false;
+        allow update: if clientWritesOk() && (request.auth != null
+                      && uid == request.auth.uid
+                      && pvpRoomMember(roomId)
+                      && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lastSeen'])
+                      && request.resource.data.lastSeen is number
+                      && request.resource.data.lastSeen >= resource.data.lastSeen + 4000
+                      && request.resource.data.lastSeen <= request.time.toMillis() + 5000);
+      }
+    }
+    // Invite codes and the one-open-room-per-host marker: server-only.
+    match /pvp_room_codes/{code} {
+      allow read, write: if false;
+    }
+    match /pvp_room_owners/{uid} {
+      allow read, write: if false;
+    }
+
+    // Epoch Passes - Seasonal Rewards. Progress (claimed tiers) is readable
+    // by its owner only; claims and config are server-only. Season XP comes
+    // from users/{uid}/daily_points, which clients cannot write.
+    match /epoch_pass_progress/{docId} {
+      allow read: if request.auth != null && resource.data.uid == request.auth.uid;
+      allow write: if false;
+    }
+    match /epoch_pass_claims/{docId} {
+      allow read, write: if false;
+    }
+    match /epoch_pass_config/{docId} {
+      allow read, write: if false;
+    }
+
     // One lock per player pair, pointing at the pair's latest match
     // (pvpCreateMatch, M5). Server-only.
     match /pvp_pair_locks/{docId} {
@@ -1653,6 +1728,12 @@ service cloud.firestore {
     }
 
     match /pvp_rewards/{matchId} {
+      allow read, write: if false;
+    }
+
+    // Ranked private matches per pair per reward day (win-trading guard,
+    // pvpCreateMatch). Server-only.
+    match /pvp_private_ranked_pairs/{docId} {
       allow read, write: if false;
     }
 
@@ -2442,10 +2523,9 @@ service cloud.firestore {
     // Buddy matching pool
     // [AUDIT FIX L-NEW-6] Enforce 1 entry per user via document ID
     match /buddy_pool/{docId} {
-      allow read: if request.auth != null;
-      allow create: if clientWritesOk() && (request.auth != null
-                    && docId == request.auth.uid
-                    && request.resource.data.uid == request.auth.uid);
+      allow read: if request.auth != null
+                  && (docId == request.auth.uid || resource.data.uid == request.auth.uid);
+      allow create, update: if false;
       allow delete: if clientWritesOk() && (request.auth != null
                     && (docId == request.auth.uid || resource.data.uid == request.auth.uid || isAdmin()));
     }
@@ -2574,13 +2654,8 @@ service cloud.firestore {
                   && (resource.data.user1.uid == request.auth.uid
                       || resource.data.user2.uid == request.auth.uid);
       
-      // Prevent arbitrary match creation — enforce deterministic UID-based document ID
-      allow create: if clientWritesOk() && (request.auth != null
-                    && (request.resource.data.user1.uid == request.auth.uid || request.resource.data.user2.uid == request.auth.uid)
-                    && (request.resource.data.user1.uid < request.resource.data.user2.uid ? 
-                        docId == request.resource.data.user1.uid + '_' + request.resource.data.user2.uid : 
-                        docId == request.resource.data.user2.uid + '_' + request.resource.data.user1.uid));
-      
+      allow create, update: if false;
+      // Find a New Buddy still ends a match from the app.
       allow delete: if clientWritesOk() && (request.auth != null
                     && (resource.data.user1.uid == request.auth.uid
                         || resource.data.user2.uid == request.auth.uid));
@@ -2600,7 +2675,7 @@ service cloud.firestore {
     }
 
     function tctvStationOk(id) {
-      return id is string && id.matches('^(pleb-underground|ai-nostr|art-philosophy|orange-pill|conferences-events|culture-travel|dev-privacy-nodes|economics-money|freedom-sovereignty|health-fitness|history|kids-family|lightning|memes-comedy|mining|music|news|podcasts-debates|politics-regulation|saylor|future-predictions|tutorials)$');
+      return id is string && id.matches('^(pleb-underground|ai-nostr|art-philosophy|orange-pill|conferences-events|culture-travel|dev-privacy-nodes|economics-money|freedom-sovereignty|health-fitness|history|kids-family|lightning|memes-comedy|mining|music|news|podcasts-debates|politics-regulation|saylor|future-predictions|tutorials|bq-originals)$');
     }
 
     // TCTV public stats — 'views' (cumulative tune-ins) + 'peak' (all-time concurrent).
@@ -3361,6 +3436,33 @@ service cloud.firestore {
       allow delete: if clientWritesOk() && (request.auth != null && request.auth.uid == uid);
     }
 
+    // Premium (functions/src/premium.js). Only the Admin SDK writes any of
+    // these. A player may read their own cosmetic allowance. Entitlements,
+    // orders, email-held entitlements, the Founders seat counter, webhook
+    // markers, review rows, rate limits, config and the allowance ledger are
+    // server-only.
+    // Server-only (Red Team L1-1): the doc holds Stripe ids and the frozen
+    // reason. Players read a summary through getPremiumStatus (and the
+    // users/{uid}.premium mirror); no client code reads this doc.
+    match /premium_entitlements/{uid} {
+      allow read, write: if false;
+    }
+    match /premium_allowance/{uid} {
+      allow read: if request.auth != null && request.auth.uid == uid;
+      allow create, update, delete: if false;
+    }
+    match /premium_email_entitlements/{docId} { allow read, write: if false; }
+    match /premium_orders/{docId} { allow read, write: if false; }
+    match /premium_counters/{docId} { allow read, write: if false; }
+    match /premium_events/{docId} { allow read, write: if false; }
+    match /premium_review/{docId} { allow read, write: if false; }
+    match /premium_rate/{docId} { allow read, write: if false; }
+    match /premium_config/{docId} { allow read, write: if false; }
+    match /premium_allowance_ledger/{docId} { allow read, write: if false; }
+    // Keyed-hash trial markers (card / canonical email) and admin revoke audit.
+    match /premium_trial_markers/{docId} { allow read, write: if false; }
+    match /premium_admin_audit/{docId} { allow read, write: if false; }
+
     match /reset_reminder_claims/{claimId} {
       allow read, write: if false;
     }
@@ -3396,6 +3498,23 @@ service cloud.firestore {
     match /kill_switch_rate/{docId} {
       allow read, write: if false;
     }
+    // Citadel shop (functions/src/citadelShop.js). Admin SDK only. The client
+    // gets everything it shows from getCitadelShopStatus and users/{uid}.citadel,
+    // so there are no client reads here.
+    match /citadel_weekly/{docId} {
+      allow read, write: if false;
+    }
+    match /citadel_purchases/{docId} {
+      allow read, write: if false;
+    }
+    // Citadel lesson check (functions/src/citadelLessonQuiz.js). Issued sets hold
+    // the answer key until used, so clients never read or write either one.
+    match /citadel_quiz_sets/{docId} {
+      allow read, write: if false;
+    }
+    match /citadel_quiz_state/{docId} {
+      allow read, write: if false;
+    }
 
     // Evolved companion app (Phil approved Dec 2, 5:22 PM ET). Owner read; all client writes denied.
     match /evolved_players/{uid} {
@@ -3415,6 +3534,169 @@ service cloud.firestore {
     // One-time server list for the Dec 2026 daily-streak restore (RLDA-92).
     // Admin SDK only. Clients cannot read or write. Docs expire after Dec 31.
     match /streak_restore_qualifiers/{uid} {
+      allow read, write: if false;
+    }
+
+    // ===== Guilds inside factions (Jan 3 launch) =====
+    // Every guild write goes through the guildAction callable (Admin SDK).
+    // Clients can never create, change or delete a guild, a seat, a role, an
+    // invite, a join request, a name reservation or a guild chat message.
+    // A seat counts only while its faction still matches the profile, so a
+    // player who switched faction loses guild reads before the cleanup
+    // trigger runs.
+    function guildRealUser() {
+      return request.auth != null
+        && request.auth.token.firebase.sign_in_provider != 'anonymous';
+    }
+    // Guilds open Jan 3, 2027 00:00 ET. Before then only admins read, plus
+    // staging tokens while the staging preview flag is on (same as faction chats).
+    function guildLaunched() {
+      return request.time >= timestamp.value('2027-01-03T05:00:00Z')
+        || (request.auth.token.aud == 'bitcoin-quest-staging'
+            && exists(/databases/$(database)/documents/faction_chat_meta/preview)
+            && get(/databases/$(database)/documents/faction_chat_meta/preview).data.get('enabled', false) == true);
+    }
+
+    function guildMyFaction() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('faction', '');
+    }
+    function guildSeat() {
+      return get(/databases/$(database)/documents/guild_members/$(request.auth.uid)).data;
+    }
+    function guildInGuild(gid) {
+      return guildRealUser()
+        && guildLaunched()
+        && exists(/databases/$(database)/documents/guild_members/$(request.auth.uid))
+        && guildSeat().get('guildId', '') == gid
+        && guildSeat().get('faction', '') == guildMyFaction();
+    }
+    function guildStaff(gid) {
+      return guildInGuild(gid) && guildSeat().get('role', '') in ['leader', 'officer'];
+    }
+
+    // Guild card: same-faction signed-in players (the Active Guilds list).
+    // The card carries no uids.
+    match /guilds/{guildId} {
+      allow read: if isAdmin()
+        || (guildLaunched() && guildRealUser() && resource.data.faction in ['cyber_hornets', 'honey_badgers']
+            && resource.data.faction == guildMyFaction());
+      allow create, update, delete: if false;
+
+      // Roster: current members of this guild only.
+      match /members/{memberUid} {
+        allow read: if isAdmin() || guildInGuild(guildId);
+        allow create, update, delete: if false;
+      }
+      // Guild chat: current members of this guild only (admins for moderation).
+      match /messages/{msgId} {
+        allow read: if isAdmin() || guildInGuild(guildId);
+        allow create, update, delete: if false;
+      }
+    }
+
+    // The player's one seat. Owner read only.
+    match /guild_members/{uid} {
+      allow read: if request.auth != null && request.auth.uid == uid && (isAdmin() || guildLaunched());
+      allow create, update, delete: if false;
+    }
+
+    // Name reservations. Server only.
+    match /guild_names/{docId} {
+      allow read, write: if false;
+    }
+
+    // Saved originals of guilds hidden by moderators. Server only.
+    match /guild_moderation/{docId} {
+      allow read, write: if false;
+    }
+
+    // Who changed a guild's name, symbol or description. Admins read.
+    match /guild_audit/{docId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    // Copies of removed guild chat messages: admins only.
+    match /guild_chat_deleted/{copyId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    // Pending invites: the invitee, or the Leader/Officers of that guild.
+    match /guild_invites/{docId} {
+      allow read: if isAdmin()
+        || (guildLaunched() && guildRealUser() && (resource.data.inviteeUid == request.auth.uid
+            || guildStaff(resource.data.guildId)));
+      allow create, update, delete: if false;
+    }
+
+    // Pending join requests: the requester, or the Leader/Officers of that guild.
+    match /guild_requests/{docId} {
+      allow read: if isAdmin()
+        || (guildLaunched() && guildRealUser() && (resource.data.uid == request.auth.uid
+            || guildStaff(resource.data.guildId)));
+      allow create, update, delete: if false;
+    }
+
+    // ===== Faction Chats (Jan 3 launch) =====
+    // Every faction chat write (messages, reactions, deletes, pins) and every
+    // leadership write goes through the factionChatAction callable (Admin SDK).
+    // Clients can never create, change or delete any of these docs, so there is
+    // no client self-promotion and no client-side moderation path.
+    // Reads: admins (token claim) read all; a signed-in non-anonymous player
+    // reads only the chat of the faction on their profile RIGHT NOW (a faction
+    // switch loses the old chat on the next read). Before Jan 3, 2027 00:00 ET
+    // only admins read, unless faction_chat_meta/preview is enabled (written by
+    // the server on the staging project only).
+    function fcRealUser() {
+      return request.auth != null
+        && request.auth.token.firebase.sign_in_provider != 'anonymous';
+    }
+    function fcLaunched() {
+      return request.time >= timestamp.value('2027-01-03T05:00:00Z')
+        || (request.auth.token.aud == 'bitcoin-quest-staging'
+            && exists(/databases/$(database)/documents/faction_chat_meta/preview)
+            && get(/databases/$(database)/documents/faction_chat_meta/preview).data.get('enabled', false) == true);
+    }
+    function fcMember(faction) {
+      return fcRealUser()
+        && faction in ['cyber_hornets', 'honey_badgers']
+        && fcLaunched()
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('faction', '') == faction;
+    }
+
+    // Pin and chat meta for one faction.
+    match /faction_chats/{faction} {
+      allow read: if isAdmin() || fcMember(faction);
+      allow create, update, delete: if false;
+
+      match /messages/{msgId} {
+        allow read: if isAdmin() || fcMember(faction);
+        allow create, update, delete: if false;
+      }
+    }
+
+    // Monthly Leader and Officers, one doc per faction per ET month
+    // ({faction}__{YYYY-MM}). Same-faction players read who leads.
+    match /faction_leadership/{docId} {
+      allow read: if isAdmin()
+        || (resource.data.faction in ['cyber_hornets', 'honey_badgers'] && fcMember(resource.data.faction));
+      allow create, update, delete: if false;
+    }
+
+    // Copies of removed faction chat messages: admins only.
+    match /faction_chat_deleted/{copyId} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    // Monthly faction top lists: server only.
+    match /faction_month_top/{periodKey} {
+      allow read, write: if false;
+    }
+
+    // Staging preview flag. Server only (read by fcLaunched and guildLaunched via get()).
+    match /faction_chat_meta/{docId} {
       allow read, write: if false;
     }
 

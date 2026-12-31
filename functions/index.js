@@ -57,6 +57,7 @@ const { testPushTargetAllowed } = require('./src/pushPrefs');
 const { createPredictionJobs } = require('./src/predictionJobs');
 const predictionJobs = createPredictionJobs(db, admin, { sendPush: sendUserPush });
 const streakBoard = require('./src/streakBoard');
+const premiumStreakFlair = require('./src/premiumStreakFlair');
 const outageStreakRestore = require('./src/outageStreakRestore');
 const questBoard = require('./src/questBoard');
 const bipBreakthrough = require('./src/bipBreakthrough');
@@ -150,12 +151,15 @@ async function logAdminAction(req, action, params) {
 const { NWCClient } = require('@getalby/sdk');
 
 // ── Cloudflare Turnstile verification ───────────────────────────────────────
-async function verifyTurnstile(token, remoteip) {
-    if (!token) return false;
+// Detailed form ({ success, hostname, action }) for callers that also check
+// the hostname and action (Premium checkout). Fails closed.
+async function verifyTurnstileDetailed(token, remoteip) {
+    const no = { success: false, hostname: null, action: null };
+    if (!token) return no;
     const secret = turnstileSecretKey();
     if (!secret) {
         console.error('[Turnstile] TURNSTILE_SECRET_KEY is not configured — failing closed');
-        return false;
+        return no;
     }
     try {
         const params = new URLSearchParams({ secret, response: token });
@@ -167,11 +171,21 @@ async function verifyTurnstile(token, remoteip) {
         });
         const result = await res.json();
         console.log('[Turnstile] verify result:', result.success, result['error-codes']);
-        return result.success === true;
+        return {
+            success: result.success === true,
+            hostname: typeof result.hostname === 'string' ? result.hostname : null,
+            action: typeof result.action === 'string' ? result.action : null,
+            // Cloudflare marks results from its published test keys. Premium
+            // accepts them on staging only; live refuses them outright.
+            testingKey: !!(result.metadata && result.metadata.result_with_testing_key === true),
+        };
     } catch (e) {
         console.error('[Turnstile] verify error:', e.message);
-        return false;
+        return no;
     }
+}
+async function verifyTurnstile(token, remoteip) {
+    return (await verifyTurnstileDetailed(token, remoteip)).success;
 }
 const bolt11 = require('bolt11');
 const dns = require('dns').promises;
@@ -196,6 +210,8 @@ const { assertPublicHost } = require('./src/publicHost');
 const { resolveLnurlInvoice, normalizeLnAddress, RESOLVE_ERROR } = require('./src/lnurlResolve');
 const pvpFlow = require('./src/pvpFlow');
 const pvpPairLock = require('./src/pvpPairLock');
+const pvpPrivateRooms = require('./src/pvpPrivateRooms');
+const { offsetDateKey } = require('./src/offsetDay');
 const guestPolicy = require('./src/guestPolicy');
 const badgeRules = require('./src/badgeRules');
 const { grantFamily, familyFor } = require('./src/grantBadge');
@@ -4392,17 +4408,29 @@ exports.recordDailyVisit = functionsV1.https.onCall(async (data, context) => {
                 const qSnap = await t.get(qRef);
                 if (qSnap.exists) qualifier = qSnap.data() || null;
             }
+            // Premium entitlement, read before any write in this transaction.
+            const premiumEntSnap = await t.get(db.collection('premium_entitlements').doc(uid));
+            // Premium config (perksStartAtMs), read before any write.
+            const premiumCfgSnap = await t.get(db.collection('premium_config').doc('settings'));
+            const premiumPerkStartAtMs = require('./src/premiumPricing').normalizeConfig(premiumCfgSnap.exists ? premiumCfgSnap.data() : null).perksStartAtMs;
+            const premiumPerk = premiumStreakFlair.perkStatus(premiumEntSnap.exists ? premiumEntSnap.data() : null, context.auth.token, nowMs, premiumPerkStartAtMs);
+            const wantFlair = premiumStreakFlair.flairFor(premiumPerk);
+            const flairPatch = premiumStreakFlair.sameFlair(user[premiumStreakFlair.FLAIR_FIELD] || null, wantFlair)
+                ? null : { [premiumStreakFlair.FLAIR_FIELD]: wantFlair };
+
             const planned = outageStreakRestore.planVisit(user, today, qualifier, nowMs);
 
             // Already visited today
             if (planned.alreadyVisited && !planned.restoreApplied) {
-                return { alreadyVisited: true, streak: user.streak || 0 };
+                if (flairPatch) t.update(userRef, flairPatch);
+                return { alreadyVisited: true, _premiumPerk: premiumPerk, streak: user.streak || 0 };
             }
             if (planned.alreadyVisited && planned.restoreApplied) {
                 const patch = outageStreakRestore.alreadyVisitedRestorePatch(user, planned.restoredStreak, nowMs) || outageStreakRestore.visitRestoreFields(nowMs);
-                t.update(userRef, patch);
+                t.update(userRef, flairPatch ? Object.assign({}, patch, flairPatch) : patch);
                 return {
                     alreadyVisited: true,
+                    _premiumPerk: premiumPerk,
                     streak: planned.restoredStreak,
                     restored: true,
                     bonusTickets: 0,
@@ -4430,6 +4458,14 @@ exports.recordDailyVisit = functionsV1.https.onCall(async (data, context) => {
             const step = streakBoard.nextVisitStreak(Object.assign({}, visitUser, { streak: oldStreak }), today);
             let newStreak = step.streak;
             let usedFreeze = step.usedFreeze;
+            // Premium monthly streak freeze: covers one missed day when no shop
+            // freeze is saved. Server-decided from the entitlement / admin claim.
+            let usedPremiumFreeze = false;
+            if (!step.alreadyVisited && !usedFreeze && newStreak === 1 && oldStreak > 1
+                && premiumStreakFlair.premiumFreezeApplies(Object.assign({}, visitUser, { streak: oldStreak }), today, premiumPerk.eligible, nowMs)) {
+                newStreak = oldStreak + 1;
+                usedPremiumFreeze = true;
+            }
 
             // Bonus tickets for streak milestones. The already-granted
             // check applies only to accounts restored by this path, so
@@ -4464,6 +4500,11 @@ exports.recordDailyVisit = functionsV1.https.onCall(async (data, context) => {
             if (planned.restoreApplied) {
                 Object.assign(updateData, outageStreakRestore.visitRestoreFields(nowMs));
             }
+            if (usedPremiumFreeze) {
+                updateData[premiumStreakFlair.FREEZE_FIELD] = premiumStreakFlair.freezeUseRecord(user, today, nowMs);
+            }
+            // Keep the public Premium flair in step with the entitlement / admin claim.
+            if (flairPatch) Object.assign(updateData, flairPatch);
 
             t.update(userRef, updateData);
 
@@ -4485,10 +4526,16 @@ exports.recordDailyVisit = functionsV1.https.onCall(async (data, context) => {
 
             return {
                 alreadyVisited: false,
+                _premiumPerk: premiumPerk,
                 streak: newStreak,
                 bestStreak: tracked.bestStreak,
                 oldStreak: oldStreak,
                 usedFreeze: usedFreeze,
+                usedPremiumFreeze: usedPremiumFreeze,
+                premiumFreezesLeft: premiumPerk.eligible
+                    ? Math.max(0, premiumStreakFlair.freezesLeft(user, nowMs) - (usedPremiumFreeze ? 1 : 0))
+                    : 0,
+                premiumFreezesPerMonth: premiumStreakFlair.PREMIUM_STREAK_FREEZES_PER_MONTH,
                 bonusTickets: bonusTickets,
                 totalVisits: (user.totalVisits || 0) + 1,
                 restored: !!planned.restoreApplied,
@@ -4496,6 +4543,14 @@ exports.recordDailyVisit = functionsV1.https.onCall(async (data, context) => {
             };
         });
 
+        // Premium / Founders' badges: granted by the server from the entitlement
+        // or the admin claim. awardBadge is idempotent (already-earned is a no-op).
+        try {
+            const perkIds = premiumStreakFlair.badgesFor(result._premiumPerk);
+            for (const bid of perkIds) {
+                await awardBadge(db, admin, uid, bid, { verified: true, source: 'premium_perk' });
+            }
+        } catch (perkBadgeErr) { console.warn('[VISIT] premium badges', perkBadgeErr && perkBadgeErr.message); }
         try {
             const visitIds = familyFor('bestStreak').concat(['ghost_reader']);
             if (result.usedFreeze) visitIds.push('streak_freeze');
@@ -4506,6 +4561,7 @@ exports.recordDailyVisit = functionsV1.https.onCall(async (data, context) => {
         // hourly schedule. It used to run here, awaited, and that refresh
         // was on the login path (p90 about 18s). Reward and streak fields
         // above are unchanged. The board can lag until the next scheduled run.
+        delete result._premiumPerk;
         return { success: true, ...result };
     } catch (e) {
         console.error('[VISIT] recordDailyVisit failed for ' + uid + ':', e.message);
@@ -5115,7 +5171,14 @@ exports.pvpCreateMatch = functionsV1.runWith({ enforceAppCheck: true }).https.on
     // Use a transaction to atomically claim the lobby doc and create the match.
     // This prevents the race condition where both players try to create a match
     // against each other simultaneously.
-    const lobbyRef = db.collection('pvp_lobby').doc(lobbyDocId);
+    // Private rooms (Premium perk): the waiting entry is in the room's own
+    // lobby, written by pvpRoomReady. Both players must still be members of
+    // the open room (checked again inside the transaction).
+    const roomCtx = pvpPrivateRooms.roomLobbyFor(db, data);
+    if (roomCtx && roomCtx.invalid) {
+        throw new functionsV1.https.HttpsError('invalid-argument', 'Invalid room');
+    }
+    const lobbyRef = roomCtx ? roomCtx.lobbyCol.doc(lobbyDocId) : db.collection('pvp_lobby').doc(lobbyDocId);
     const lobbyPreview = await lobbyRef.get();
     if (!lobbyPreview.exists) {
         throw new functionsV1.https.HttpsError('not-found', 'Lobby entry not found');
@@ -5151,6 +5214,8 @@ exports.pvpCreateMatch = functionsV1.runWith({ enforceAppCheck: true }).https.on
         return networkRef;
     }
     const matchRef = db.collection('pvp_matches').doc(); // pre-generate ID
+    let roomRankedNow = false; // private rooms: fail closed to unranked
+    let roomPairCappedNow = false; // ranked, but the pair already had 3 ranked today
     let challengedUid = '';
     let challengerName = 'A Bitcoiner';
     let opponentName = 'Opponent';
@@ -5183,6 +5248,36 @@ exports.pvpCreateMatch = functionsV1.runWith({ enforceAppCheck: true }).https.on
         // while their match is still running, so the lobby status alone is not
         // enough. Refuse (never open a second match) while the pair's latest
         // match is still live.
+        if (roomCtx) {
+            const roomSnap = await tx.get(roomCtx.roomRef);
+            const roomNow = roomSnap.exists ? roomSnap.data() : null;
+            const roomCheck = pvpPrivateRooms.checkRoomMatch(roomNow, p1Uid, callerUid, createNow);
+            if (!roomCheck.ok) {
+                throw new functionsV1.https.HttpsError('failed-precondition', roomCheck.why === 'closed' ? 'This room is closed.' : 'Both players must be in the room.');
+            }
+            roomRankedNow = pvpPrivateRooms.planRoomMatchMode(roomNow, p1Uid, callerUid, createNow).ranked === true;
+        }
+        // Win-trading guard: only the first 3 ranked private matches per pair
+        // per reward day count on the leaderboard; later ones are unranked.
+        // Read here (all reads before writes); the count is written below.
+        let pairCapRef = null;
+        let pairCapPlan = null;
+        let pairCapDay = '';
+        roomPairCappedNow = false;
+        if (roomCtx && roomRankedNow) {
+            pairCapDay = offsetDateKey(createNow);
+            const pairCapId = pvpPrivateRooms.pairRankedDayDocId(p1Uid, callerUid, pairCapDay);
+            let pairCapSnap = null;
+            if (pairCapId) {
+                pairCapRef = db.collection(pvpPrivateRooms.PAIR_COUNT_COL).doc(pairCapId);
+                pairCapSnap = await tx.get(pairCapRef);
+            }
+            pairCapPlan = pvpPrivateRooms.planPairRankedCap(pairCapSnap, pairCapId ? pairCapDay : '');
+            if (pairCapPlan.ranked !== true) {
+                roomRankedNow = false;
+                roomPairCappedNow = pairCapPlan.capped === true;
+            }
+        }
         const pairLock = await pvpPairLock.readPairLock(tx, db, p1Uid, callerUid, createNow);
         if (pairLock.liveMatchId) {
             throw new functionsV1.https.HttpsError('already-exists', 'Already in a match with this player');
@@ -5212,7 +5307,7 @@ exports.pvpCreateMatch = functionsV1.runWith({ enforceAppCheck: true }).https.on
         opponentName = p1Name;
 
         // Create the match document
-        tx.set(matchRef, {
+        const matchDoc = {
             player1: {
                 uid: p1Uid,
                 name: p1Name,
@@ -5235,17 +5330,33 @@ exports.pvpCreateMatch = functionsV1.runWith({ enforceAppCheck: true }).https.on
             questionWinner: null,
             createdAt: admin.firestore.FieldValue.serverTimestamp(),
             questionStartedAt: null
-        });
-
-        // Store answer keys in server-only collection
-        tx.set(db.collection('pvp_answer_keys').doc(matchRef.id), {
+        };
+        const keyDoc = {
             keys: answerKeys,
             playerUids: { player1: p1Uid, player2: callerUid },
             player1Name: p1Name,
             player2Name: p2Name,
             guestStamp: guestStamp,
             createdAt: admin.firestore.FieldValue.serverTimestamp()
-        });
+        };
+        if (roomCtx) {
+            matchDoc.privateRoomId = roomCtx.roomId; keyDoc.privateRoomId = roomCtx.roomId;
+            // Ranked vs unranked (Phil, Dec 20, 2026): stamped once, at create.
+            // Ranked only if the room is ranked and both players agreed to it.
+            matchDoc.privateRanked = roomRankedNow; keyDoc.privateRanked = roomRankedNow;
+            if (roomPairCappedNow) { matchDoc.privatePairCapped = true; keyDoc.privatePairCapped = true; }
+        }
+        if (pairCapRef && pairCapPlan && pairCapPlan.ranked === true) {
+            tx.set(pairCapRef, {
+                count: pairCapPlan.count,
+                day: pairCapDay,
+                updatedAtMs: createNow,
+            }, { merge: true });
+        }
+        tx.set(matchRef, matchDoc);
+
+        // Store answer keys in server-only collection
+        tx.set(db.collection('pvp_answer_keys').doc(matchRef.id), keyDoc);
 
         pvpPairLock.writePairLock(tx, pairLock.ref, matchRef.id, createNow);
 
@@ -5980,15 +6091,19 @@ exports.onPvpMatchFinished = onDocumentUpdated({
         const sideUids = sides.map(function (side) { return side && side.uid; }).filter(Boolean);
         // Only the create-time stamp decides a guest match (never live Auth).
         const stampSnap = await db.collection('pvp_answer_keys').doc(matchId).get();
+        const stampKey = stampSnap.exists ? (stampSnap.data() || {}) : {};
         const stamp = pvpFlow.readGuestStamp(stampSnap.exists ? stampSnap.data() : null);
+        // Private room matches, ranked or unranked, count for no PvP badge
+        // and no pvpPlayed / combo credit (Phil, Nov 18 and Dec 3, 2026).
+        const privateNoRewards = pvpPrivateRooms.givesNoRewards(stampKey);
         // A guest match grants no badge family to either side.
         const badgePlan = pvpFlow.planPvpBadgeGrants(sideUids, stamp);
-        const skipUids = badgePlan.skipUids;
+        const skipUids = privateNoRewards ? sideUids : badgePlan.skipUids;
         const rewardUids = badgePlan.rewardUids;
         await activityCounters.recordPvpPlayed(db, admin, after, matchId, { skipUids: skipUids, guestMatch: stamp.guestMatch });
         // pvpWins, pvpPlayed and pvpBestStreak (Hot Streak, Unstoppable).
         // awardBadge re-checks each counter on the fresh user doc.
-        for (let ri = 0; ri < rewardUids.length; ri++) {
+        for (let ri = 0; !privateNoRewards && ri < rewardUids.length; ri++) {
             await grantFamily(db, admin, rewardUids[ri], familyFor('pvpWins'));
             await grantFamily(db, admin, rewardUids[ri], familyFor('pvpPlayed'));
             await grantFamily(db, admin, rewardUids[ri], familyFor('pvpBestStreak'));
@@ -6063,6 +6178,9 @@ const PUBLIC_PROFILE_FIELDS = [
     // XP snapshot by refreshXpAllPvpRaidBoards. shownTag is not in this list:
     // boardSnapshots.publicProfileOf mirrors it only while the tag is held.
     'rankTag',
+    // Premium / Founders' flair ({ kind, expiresAtMs }). Server-written by
+    // premium.js writeEntitlement and recordDailyVisit (premiumStreakFlair).
+    'premiumFlair',
 ];
 
 const lbDirtyStampAt = Object.create(null);
@@ -7494,6 +7612,19 @@ exports.myFavorEpochClaims = favorBlockClaimFns.myFavorEpochClaims;
 exports.adminSetFavorClaims = favorBlockClaimFns.adminSetFavorClaims;
 exports.adminFreezeFavorEpoch = favorBlockClaimFns.adminFreezeFavorEpoch;
 exports.adminResolveFavorReview = favorBlockClaimFns.adminResolveFavorReview;
+
+// Citadel shop (client citadel-shop.js). NEVER DEPLOYED to live (staging only):
+// deploy by name only after review, Red Team and Security sign-off (debits OrangeTix).
+const citadelShopFns = require('./src/citadelShopFns').factory(functionsV1, { db: db, admin: admin });
+exports.getCitadelShopStatus = citadelShopFns.getCitadelShopStatus;
+exports.buyCitadelStage = citadelShopFns.buyCitadelStage;
+exports.buildCitadelPart = citadelShopFns.buildCitadelPart;
+exports.claimLessonParts = citadelShopFns.claimLessonParts;
+// Citadel lesson check (functions/src/citadelLessonQuiz.js). NEVER DEPLOYED.
+// Needs functions/private-bank/citadel-lesson-quiz.json copied in at deploy.
+const citadelLessonQuizFns = require('./src/citadelLessonQuizFns').factory(functionsV1, { db: db, shopService: citadelShopFns.service });
+exports.issueLessonQuiz = citadelLessonQuizFns.issueLessonQuiz;
+exports.submitLessonQuiz = citadelLessonQuizFns.submitLessonQuiz;
 
 // Payout reconciliation (live since #365 shipped Nov 18, 2026): ledger match, stuck-paying
 // flags, optional wallet listing behind config/payoutReconcile.listWallet.
@@ -9332,6 +9463,9 @@ async function settlePvpMatch(matchId, after) {
     const keySnap = await db.collection('pvp_answer_keys').doc(matchId).get();
     const keyData = keySnap.exists ? keySnap.data() : {};
     const ids = keyData.playerUids || null;
+    // Private room matches, ranked or unranked, give no XP and no OrangeTix
+    // (Phil, Nov 18 and Dec 3, 2026). Only the server-written key decides.
+    const privateNoRewards = pvpPrivateRooms.givesNoRewards(keyData);
     if (!ids || !ids.player1 || !ids.player2) return;
     const p1 = after.player1 || {};
     const p2 = after.player2 || {};
@@ -9381,7 +9515,7 @@ async function settlePvpMatch(matchId, after) {
             const pvpLedger = ledgerSnaps[i].exists ? (ledgerSnaps[i].data() || {}) : {};
             const pvpBlocked = !!(pvpUser.ban_reason) || pvpUser.banned === true || pvpUser.satsDisabled === true || pvpLedger.banned === true;
             const xpPlan = planXpGrant({
-                base: pvpBlocked ? 0 : p.points,
+                base: (pvpBlocked || privateNoRewards) ? 0 : p.points,
                 user: pvpUser,
                 now: Date.now(),
                 dailyUsed: used,
@@ -9392,7 +9526,7 @@ async function settlePvpMatch(matchId, after) {
                 dailyXp: xpPlan.dailyXp,
             };
             const write = pvpFlow.planXpWrite(grant.awarded);
-            const ticket = pvpFlow.planWinTicket(Object.assign({}, p, {
+            const ticket = privateNoRewards ? { tickets: 0, reason: 'private_room' } : pvpFlow.planWinTicket(Object.assign({}, p, {
                 ticketClaimedToday: ticketSnaps[i].exists,
             }));
             const upd = {};
@@ -9402,13 +9536,22 @@ async function settlePvpMatch(matchId, after) {
                 upd.monthlyXP = admin.firestore.FieldValue.increment(write.monthlyXP);
             }
             const skipAnonStats = plan.guestMatch === true || stamp.guestMatch === true
-                || (p.uid === ids.player1 ? stamp.player1 : stamp.player2) === true;
+                || (p.uid === ids.player1 ? stamp.player1 : stamp.player2) === true
+                // Unranked private room match: no W/L, no streak change (fail closed).
+                // Ranked private matches still count W/L and streaks.
+                || !pvpPrivateRooms.matchCountsOnLeaderboard(keyData);
             if (!skipAnonStats) {
                 if (p.pvpWins) upd.pvpWins = admin.firestore.FieldValue.increment(p.pvpWins);
                 if (p.pvpLosses) upd.pvpLosses = admin.firestore.FieldValue.increment(p.pvpLosses);
                 const streak = pvpFlow.planStreakUpdate(pvpUser.pvpWinStreak, pvpUser.pvpBestStreak, p.outcome, p.leaver === true);
                 upd.pvpWinStreak = streak.pvpWinStreak;
                 upd.pvpBestStreak = streak.pvpBestStreak;
+                // Badge-only totals: public matches advance them, ranked private
+                // matches freeze them, so ranked-room wins never unlock a badge.
+                const badgeKind = privateNoRewards
+                    ? (pvpPrivateRooms.matchCountsOnLeaderboard(keyData) ? 'ranked' : 'none')
+                    : 'public';
+                Object.assign(upd, pvpPrivateRooms.planBadgeTotals(pvpUser, badgeKind, p, pvpFlow.planStreakUpdate));
             }
             if (ticket.tickets > 0) upd.orangeTickets = admin.firestore.FieldValue.increment(ticket.tickets);
             if (Object.keys(upd).length) tx.update(userRefs[i], upd);
@@ -9451,8 +9594,10 @@ async function settlePvpMatch(matchId, after) {
         }, { merge: true });
         return true;
     });
-    if (wrote && plan.shout && plan.shout.post) {
-        try { await postNachoPvpMessage(plan.shout); }
+    // No Nacho result shout in global chat for private room matches.
+    const shoutPlan = privateNoRewards ? null : plan.shout;
+    if (wrote && shoutPlan && shoutPlan.post) {
+        try { await postNachoPvpMessage(shoutPlan); }
         catch (e) { console.warn('[pvp] result shout failed'); }
     }
 }
@@ -10118,6 +10263,48 @@ const factionFns = bindChooseFaction(functionsV1, { admin: admin, db: db });
 exports.chooseFaction = factionFns.chooseFaction;
 exports.syncUserFactionPoints = factionFns.syncUserFactionPoints;
 
+// Premium checkout (Stripe cards + BTCPay Lightning), webhooks, entitlements.
+// Server-only prices and grants; see src/premium.js and docs/payments/premium-checkout.md.
+// Checkout stays closed until premium_config/settings.checkoutEnabled is set by an admin.
+// Both checkout entry points refuse while the kill switch is on (fails closed);
+// the Stripe webhook keeps running.
+const { bindPremium } = require('./src/premium');
+const premiumFns = bindPremium(functionsV1, {
+    admin: admin,
+    db: db,
+    isOffline: function () { return killSwitchIsOn(); },
+    verifyTurnstile: verifyTurnstileDetailed,
+    turnstileSecret: turnstileSecret,
+    log: function (msg, meta) { console.warn(msg, meta || {}); },
+});
+exports.createPremiumCheckout = premiumFns.createPremiumCheckout;
+exports.premiumPublicCheckout = premiumFns.premiumPublicCheckout;
+// #322 N-1: createPremiumPortal stays OPEN to seed-locked accounts on purpose,
+// so a locked user can still open the billing portal and cancel. It is not in
+// accountLock.lockGatedNames. createPremiumCheckout, claimPremiumByEmail and
+// claimPremiumAllowance are.
+exports.createPremiumPortal = premiumFns.createPremiumPortal;
+exports.claimPremiumByEmail = premiumFns.claimPremiumByEmail;
+exports.getPremiumStatus = premiumFns.getPremiumStatus;
+exports.claimPremiumAllowance = premiumFns.claimPremiumAllowance;
+exports.premiumStripeWebhook = premiumFns.premiumStripeWebhook;
+// Not exported where BTCPay is off (staging until its store exists).
+if (premiumFns.premiumBtcpayWebhook) exports.premiumBtcpayWebhook = premiumFns.premiumBtcpayWebhook;
+exports.premiumExpirySweep = premiumFns.premiumExpirySweep;
+exports.adminRevokePremium = premiumFns.adminRevokePremium;
+// Guilds inside factions (Jan 3 launch). One App Check callable, bound in the
+// module like chooseFaction so the index.js App Check count is unchanged. The
+// faction-change and guild chat seed guard triggers are below the seed guard.
+const guildsLib = require('./src/guilds');
+const guildFns = guildsLib.bindGuilds(functionsV1, { admin: admin, db: db, isOffline: killSwitchIsOn });
+exports.guildAction = guildFns.guildAction;
+// Faction Chats + monthly faction Leader and 2-5 Officers (Jan 3 launch). One
+// App Check callable, bound in the module like chooseFaction so the index.js
+// App Check count is unchanged. The seed guard trigger is below the seed guard.
+const factionChatsLib = require('./src/factionChats');
+const factionChatFns = factionChatsLib.bindFactionChats(functionsV1, { admin: admin, db: db, isOffline: killSwitchIsOn });
+exports.factionChatAction = factionChatFns.factionChatAction;
+
 const { bindSayHi } = require('./src/sayHi');
 const sayHiFns = bindSayHi(functionsV1, admin, db);
 exports.armSayHi = sayHiFns.armSayHi;
@@ -10159,8 +10346,9 @@ exports.confirmAccountLink = emailChangeFns.confirmAccountLink;
 
 // Daily Timechain TV watch reward. Presence counting stays on
 // tctvAggregatePresence; this callable only credits watch time.
-const { tctvWatchHeartbeat } = require('./tctv-watch-callable');
+const { tctvWatchHeartbeat, tctvCh22Access } = require('./tctv-watch-callable');
 exports.tctvWatchHeartbeat = tctvWatchHeartbeat;
+exports.tctvCh22Access = tctvCh22Access;
 
 // Spark Citizen teaser credit (1 completion per offset day, server clock).
 const { sparkCitizenTeaser } = require('./spark-citizen-callable');
@@ -10169,6 +10357,16 @@ exports.sparkCitizenTeaser = sparkCitizenTeaser;
 // Daily task: Explore the channel of the day (1 minute, server clock).
 const { exploreTopicTimer } = require('./explore-topic-callable');
 exports.exploreTopicTimer = exploreTopicTimer;
+
+// Find a Bitcoin Buddy. Matching runs in one transaction.
+const buddyMatch = require('./src/buddyMatch');
+const buddyMatchHandlers = buddyMatch.createHandlers({
+    admin: admin,
+    db: db,
+    HttpsError: functionsV1.https.HttpsError,
+    isGuest: function (context) { return guestGate.isGuestCaller(admin, context); },
+});
+exports.requestBuddyMatch = functionsV1.runWith({ enforceAppCheck: true }).https.onCall(buddyMatchHandlers.requestBuddyMatch);
 
 // Clears the one-time backfill badge toast. The script writes the flag.
 const { ackBadgeBackfillToast } = require('./ack-badge-backfill');
@@ -10337,7 +10535,7 @@ exports.adminSetSitewideCaps = sitewideCaps.makeAdminSetSitewideCaps({
 // ================================================================
 exports.submitSurvey = require('./src/survey').makeSubmitSurvey({
     // deletionHmacSecret: the deleted_accounts tombstone lookup (re-created accounts get no grant).
-    runWith: { enforceAppCheck: true, secrets: [deletionHmacSecret] },
+    runWith: { enforceAppCheck: true, secrets: [deletionHmacSecret], serviceAccount: runtimeSa('submitSurvey') },
     functionsV1: functionsV1,
     admin: admin,
     getDb: function () { return db; },
@@ -10382,6 +10580,45 @@ exports.onGlobalChatSeedGuard = onDocumentCreated({ document: 'global_chat/{msgI
     });
     return null;
 }, 'global chat'));
+// Guild chat is written only by guildAction (send). Same guard as global chat:
+// the cross-message window, the hide, and the account lock.
+exports.onGuildChatSeedGuard = onDocumentCreated({ document: 'guilds/{guildId}/messages/{msgId}', retry: true }, _seedGuardRetry(async (event) => {
+    if (!event.data) return null;
+    const data = event.data.data() || {};
+    await seedGuardServer.handleMessage({
+        channel: 'guild_chat', ref: event.data.ref, data: data,
+        senderUid: String(data.uid || ''), ids: [event.params.guildId, event.params.msgId],
+        atMs: _seedGuardCreateMs(event.data),
+        freshCreate: true,
+    });
+    return null;
+}, 'guild chat'));
+// A faction change (or a removed profile) takes the player out of their guild.
+// Idempotent; a Leader hands off to the earliest Officer, or the guild closes.
+exports.onUserGuildFactionChange = onDocumentWritten({ document: 'users/{uid}', retry: true }, async (event) => {
+    const change = guildsLib.factionChangeFromEvent(event);
+    if (!change || !change.uid) return null;
+    return accountLock.withRetryCutoff(event && event.time, async function () {
+        const out = await guildFns.exitForFactionChange(change.uid, change.newFaction);
+        if (out && out.plan && out.plan !== 'none') console.log('[guilds] faction change exit plan=' + out.plan);
+        return null;
+    });
+});
+// Faction chat is written only by factionChatAction (send). Same guard as
+// global chat: the cross-message window (shared with global chat), the hide,
+// and the account lock. A reply quote is checked against the same faction chat.
+exports.onFactionChatSeedGuard = onDocumentCreated({ document: 'faction_chats/{faction}/messages/{msgId}', retry: true }, _seedGuardRetry(async (event) => {
+    if (!event.data) return null;
+    const data = event.data.data() || {};
+    await seedGuardServer.handleMessage({
+        channel: 'faction_chat', ref: event.data.ref, data: data,
+        senderUid: String(data.uid || ''), ids: [event.params.faction, event.params.msgId],
+        atMs: _seedGuardCreateMs(event.data),
+        freshCreate: true,
+        quoteParent: event.data.ref.parent,
+    });
+    return null;
+}, 'faction chat'));
 // GGs posts are written by the server (nachoAnnounce and badge posts), and
 // nachoAnnounce carries a player's text. Same check as global chat.
 exports.onAnnouncementsSeedGuard = onDocumentCreated({ document: 'announcements/{msgId}', retry: true }, _seedGuardRetry(async (event) => {
@@ -10629,6 +10866,60 @@ exports.adminAccountLocks = accountLock.makeAdminAccountLocks({
         return secondFactor.requireAdminStepUp(secondFactor.stamp(data, context), action);
     },
 });
+// ================================================================
+// PREMIUM PERKS: private PvP rooms + Epoch Passes - Seasonal Rewards.
+// Creating a room needs Premium (or the admin claim), checked on the
+// server; joining is free with the code. Room chat passes the seed phrase
+// guard and the strict chat filter. Reports go to the reports collection
+// with the room's last messages. See src/pvpPrivateRooms.js and
+// src/epochPass.js (tiers and rewards: src/epochPassConfig.js). These
+// callables check account_locks themselves.
+// ================================================================
+const pvpRoomFns = pvpPrivateRooms.makePvpRoomHandlers({
+    db: db,
+    admin: admin,
+    HttpsError: functionsV1.https.HttpsError,
+    isLocked: accountLock.isLocked,
+    moderateText: require('./src/moderateText').moderateText,
+    scanSeed: function (text) { return accountLock.scanFields({ text: text }, ['text']).hits.length > 0; },
+    seedGuardServer: seedGuardServer,
+    isStaging: (process.env.GCLOUD_PROJECT || '') === require('./src/premium').STAGING_PROJECT,
+});
+exports.pvpRoomCreate = functionsV1.runWith({ enforceAppCheck: true }).https.onCall(pvpRoomFns.pvpRoomCreate);
+exports.pvpRoomJoin = functionsV1.runWith({ enforceAppCheck: true }).https.onCall(pvpRoomFns.pvpRoomJoin);
+exports.pvpRoomLeave = functionsV1.runWith({ enforceAppCheck: true }).https.onCall(pvpRoomFns.pvpRoomLeave);
+exports.pvpRoomClose = functionsV1.runWith({ enforceAppCheck: true }).https.onCall(pvpRoomFns.pvpRoomClose);
+exports.pvpRoomKick = functionsV1.runWith({ enforceAppCheck: true }).https.onCall(pvpRoomFns.pvpRoomKick);
+exports.pvpRoomListBans = functionsV1.runWith({ enforceAppCheck: true }).https.onCall(pvpRoomFns.pvpRoomListBans);
+exports.pvpRoomUnban = functionsV1.runWith({ enforceAppCheck: true }).https.onCall(pvpRoomFns.pvpRoomUnban);
+exports.pvpRoomReady = functionsV1.runWith({ enforceAppCheck: true }).https.onCall(pvpRoomFns.pvpRoomReady);
+exports.pvpRoomSetMode = functionsV1.runWith({ enforceAppCheck: true }).https.onCall(pvpRoomFns.pvpRoomSetMode);
+exports.pvpRoomAgreeMode = functionsV1.runWith({ enforceAppCheck: true }).https.onCall(pvpRoomFns.pvpRoomAgreeMode);
+exports.pvpRoomSendMessage = functionsV1.runWith({ enforceAppCheck: true }).https.onCall(pvpRoomFns.pvpRoomSendMessage);
+exports.pvpRoomReport = functionsV1.runWith({ enforceAppCheck: true }).https.onCall(pvpRoomFns.pvpRoomReport);
+// Room messages are written only by pvpRoomSendMessage, which already
+// refuses a phrase. This trigger is the same guard global chat uses, and it
+// also catches a phrase split across several messages.
+exports.onPvpRoomMessageSeedGuard = onDocumentCreated({ document: 'pvp_private_rooms/{roomId}/messages/{mid}', retry: true }, _seedGuardRetry(async (event) => {
+    if (!event.data) return null;
+    const data = event.data.data() || {};
+    await seedGuardServer.handleMessage({
+        channel: 'pvp_room', ref: event.data.ref, data: data,
+        senderUid: String(data.uid || ''), ids: [event.params.roomId, event.params.mid],
+        atMs: _seedGuardCreateMs(event.data),
+        freshCreate: true,
+    });
+    return null;
+}, 'private PvP room'));
+const epochPassFns = require('./src/epochPass').makeEpochPassHandlers({
+    db: db,
+    admin: admin,
+    HttpsError: functionsV1.https.HttpsError,
+    isLocked: accountLock.isLocked,
+    isStaging: (process.env.GCLOUD_PROJECT || '') === require('./src/premium').STAGING_PROJECT,
+});
+exports.getEpochPass = functionsV1.runWith({ enforceAppCheck: true }).https.onCall(epochPassFns.getEpochPass);
+exports.claimEpochPassReward = functionsV1.runWith({ enforceAppCheck: true }).https.onCall(epochPassFns.claimEpochPassReward);
 accountLock.gateLockedCallables(exports, accountLock.lockGatedNames(require('./src/killSwitch').gatedNames()), {
     getDb: function () { return db; },
     HttpsError: functionsV1.https.HttpsError,
@@ -10735,4 +11026,38 @@ exports.nachoAnswersDaily = onSchedule({ schedule: '0 16 * * *', timeZone: 'Amer
     try { await na.sendDigest(db, admin, { config }); } catch (e) { console.warn('[nachoAnswers] digest failed'); }
     try { await require('./src/nachoAnswers/rotation').postDaily(db, admin, config); } catch (e) { console.warn('[nachoAnswers] rotation failed'); }
     return null;
+});
+// One alert email to the support inbox for every new player report in the
+// shared reports collection (profiles, faction and guild chat messages,
+// guild name/symbol/description, private PvP rooms). SMTP auth comes from
+// Secret Manager (REPORT_MAIL_USER, REPORT_MAIL_PASS).
+const reportMailUser = defineSecret('REPORT_MAIL_USER');
+const reportMailPass = defineSecret('REPORT_MAIL_PASS');
+const reportAlerts = require('./src/reportAlerts').createReportAlerts({
+    db: db,
+    sendMail: async function (msg) {
+        const user = String(reportMailUser.value() || '').trim();
+        const pass = reportMailPass.value();
+        if (!/^[^\s<>"]+@[^\s<>"]+$/.test(user) || !pass) throw new Error('report mail is not configured');
+        const nodemailer = require('nodemailer');
+        const transporter = nodemailer.createTransport({ service: 'gmail', auth: { user: user, pass: pass } });
+        await transporter.sendMail({ from: '"Bitcoin Quest" <' + user + '>', to: msg.to, subject: msg.subject, text: msg.text, html: msg.html });
+    },
+});
+exports.onReportAlert = onDocumentCreated({
+    document: 'reports/{reportId}', secrets: [reportMailUser, reportMailPass], maxInstances: 10, retry: true,
+}, function (event) {
+    return reportAlerts.onReportCreated(event);
+});
+
+// Send a finished hour's held report digest even if no later report arrives.
+exports.flushReportDigest = onSchedule({
+    schedule: '0 * * * *', timeZone: 'UTC', secrets: [reportMailUser, reportMailPass], maxInstances: 1, retryCount: 0,
+}, async function () {
+    try {
+        return await reportAlerts.flushDigest();
+    } catch (e) {
+        console.error('[reportAlerts] scheduled digest failed');
+        return { sent: false, reason: 'flush_failed' };
+    }
 });

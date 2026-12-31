@@ -144,6 +144,9 @@ const RETAINED_COLLECTIONS = [
     // Deleting the prize marker would let a later retry pay that period again.
     'lb_prize_markers',
     'deleted_accounts',
+    // Premium financial and audit records are permanent. purgePremiumForAccount
+    // masks their uid and clears email fields with direct writes.
+    ...require('./premiumPurge').PERMANENT_COLLECTIONS,
 ];
 
 const RETAINED = new Set(RETAINED_COLLECTIONS);
@@ -190,6 +193,11 @@ const DELETION_QUERIES = [
     ['gifts', 'ownerId', '==', []],
     ['gift_secrets', 'ownerId', '==', []],
     ['usernames', 'uid', '==', []],
+    ['citadel_weekly', 'uid', '==', []],
+    ['citadel_purchases', 'uid', '==', []],
+    // Citadel lesson check: issued sets are keyed by a random id, uid field.
+    ['citadel_quiz_sets', 'uid', '==', []],
+    ['citadel_quiz_state', 'uid', '==', []],
 ];
 
 // Deleted only after deleteUser succeeds. A timeout before that keeps them.
@@ -229,6 +237,9 @@ const ID_RANGE_QUERIES = [
     { collection: 'weekly_challenges/{week}/user_contribs', prefix: 'uid_' },
     { collection: 'stats', prefix: 'raffle_' },
     { collection: 'beats_play_marks', prefix: '{uid}__' },
+    { collection: 'citadel_weekly', prefix: 'uid_' },
+    { collection: 'citadel_purchases', prefix: 'uid_' },
+    { collection: 'citadel_quiz_state', prefix: 'uid_' },
 ];
 
 // Reads that are not one account's rows. Each one is capped or is the
@@ -420,6 +431,76 @@ function quoteTombstone(data) {
 
 function escapeRegExp(value) {
     return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+// Anonymize a deleted player in chat copies saved on reports. New copies carry
+// uid; older copies are matched by the reported message or by name.
+function scrubReportContext(report, uid, names) {
+    const r = report || {};
+    const authorFields = ['uid', 'authorUid', 'senderUid', 'userId', 'fromUid'];
+    const nameFields = ['name', 'username', 'displayName', 'authorName', 'senderName'];
+    const cleanNames = new Set();
+    names.forEach(function (n) {
+        if (typeof n !== 'string') return;
+        const v = n.trim();
+        // Very short names are common words or letters; only the uid is scrubbed for them.
+        if (Array.from(v).length < 3 || v === DELETED_LABEL || v === 'Player') return;
+        cleanNames.add(v);
+        cleanNames.add(v.slice(0, 40));
+    });
+    const lowerNames = new Set(Array.from(cleanNames, function (n) { return n.toLowerCase(); }));
+    const terms = Array.from(new Set([uid].concat(Array.from(cleanNames)))).filter(Boolean)
+        .sort(function (a, b) { return b.length - a.length; });
+    const re = new RegExp('(?<![\\p{L}\\p{N}_])(?:' + terms.map(escapeRegExp).join('|') + ')(?![\\p{L}\\p{N}_])', 'giu');
+    function scrubText(text) {
+        return text.split(DELETED_LABEL).map(function (part) {
+            return part.replace(re, function () { return DELETED_LABEL; });
+        }).join(DELETED_LABEL);
+    }
+    function scrub(value, isContext) {
+        if (typeof value === 'string') return scrubText(value);
+        if (Array.isArray(value)) return value.map(function (v) { return scrub(v, false); });
+        if (!value || typeof value !== 'object') return value;
+        const proto = Object.getPrototypeOf(value);
+        if (proto !== Object.prototype && proto !== null) return value;
+        let author = '';
+        for (const k of authorFields) {
+            if (typeof value[k] === 'string' && value[k]) { author = value[k]; break; }
+        }
+        let own = false;
+        if (isContext) {
+            if (author) own = author === uid;
+            else if (r.messageId && value.id === r.messageId && r.reportedUid === uid) own = true;
+            else own = nameFields.some(function (k) {
+                return typeof value[k] === 'string' && lowerNames.has(value[k].trim().toLowerCase());
+            });
+        }
+        const out = Object.assign({}, value);
+        Object.keys(value).forEach(function (k) {
+            const v = value[k];
+            if (own && (authorFields.indexOf(k) !== -1 || nameFields.indexOf(k) !== -1)) {
+                if (v !== undefined && v !== null && v !== '') out[k] = DELETED_LABEL;
+            } else if (k === 'id' || k === 'messageId') {
+                if (v === uid) out[k] = DELETED_LABEL;
+            } else if (nameFields.indexOf(k) !== -1 && author && author !== uid) {
+                if (v === uid) out[k] = DELETED_LABEL;
+            } else {
+                out[k] = scrub(v, false);
+            }
+        });
+        return out;
+    }
+    const patch = {};
+    if (Array.isArray(r.contextMessages)) {
+        const next = r.contextMessages.map(function (m) { return scrub(m, true); });
+        if (JSON.stringify(next) !== JSON.stringify(r.contextMessages)) patch.contextMessages = next;
+    }
+    // The reported message is also copied to the top of a chat report.
+    if (typeof r.messageText === 'string') {
+        const text = scrubText(r.messageText);
+        if (text !== r.messageText) patch.messageText = text;
+    }
+    return patch;
 }
 
 // Replace the tagged user's @name. Other @mentions stay. If the username is
@@ -1322,6 +1403,64 @@ async function purgeAccount({ db, bucket, authApi, uid, documentIdField, light }
     await clearArticleXpUid(db, batcher, uid, documentIdField);
     await dropPendingCipherReveals(db, batcher, uid, documentIdField);
 
+    // Reports stay for moderation, but the deleted account's uid and name
+    // are replaced on reports it filed and reports about it. Its report
+    // rate row and dedupe markers go too. reports is retained, so these
+    // writes use a batch directly instead of the batcher.
+    {
+        const scrub = new Map();
+        const filed = await collectDocs(db.collection('reports').where('reporterUid', '==', uid), documentIdField);
+        filed.forEach(function (doc) { scrub.set(doc.ref.path, { ref: doc.ref, patch: { reporterUid: DELETED_LABEL, reporterName: DELETED_LABEL } }); });
+        const about = await collectDocs(db.collection('reports').where('reportedUid', '==', uid), documentIdField);
+        about.forEach(function (doc) {
+            const prev = scrub.get(doc.ref.path);
+            const patch = { reportedUid: DELETED_LABEL, reportedName: DELETED_LABEL };
+            if (prev) Object.assign(prev.patch, patch);
+            else scrub.set(doc.ref.path, { ref: doc.ref, patch: patch });
+        });
+        // The player may also appear in the context of reports between other
+        // players.
+        const reportNames = [username];
+        if (userData) reportNames.push(userData.username, userData.displayName);
+        filed.forEach(function (doc) { reportNames.push((doc.data() || {}).reporterName); });
+        about.forEach(function (doc) { reportNames.push((doc.data() || {}).reportedName); });
+        const allReports = await collectDocs(db.collection('reports'), documentIdField);
+        // Recover earlier names from copies that identify this author.
+        allReports.forEach(function (doc) {
+            const d = doc.data() || {};
+            if (!Array.isArray(d.contextMessages)) return;
+            d.contextMessages.forEach(function (m) {
+                if (!m || typeof m !== 'object') return;
+                const own = ['uid', 'authorUid', 'senderUid', 'userId', 'fromUid'].some(function (k) { return m[k] === uid; })
+                    || (d.reportedUid === uid && d.messageId && m.id === d.messageId && !m.uid);
+                if (own) ['name', 'username', 'displayName', 'authorName', 'senderName'].forEach(function (k) {
+                    if (typeof m[k] === 'string') reportNames.push(m[k]);
+                });
+            });
+        });
+        allReports.forEach(function (doc) {
+            const d = doc.data() || {};
+            if (!Array.isArray(d.contextMessages) && typeof d.messageText !== 'string') return;
+            const patch = scrubReportContext(d, uid, reportNames);
+            if (!Object.keys(patch).length) return;
+            const prev = scrub.get(doc.ref.path);
+            if (prev) Object.assign(prev.patch, patch);
+            else scrub.set(doc.ref.path, { ref: doc.ref, patch: patch });
+        });
+        const marks = await collectDocs(db.collection('report_dedupe').where('reporterUid', '==', uid), documentIdField);
+        const rateRef = db.collection('rate_limits').doc('report_' + uid);
+        const rateSnap = await rateRef.get();
+        if (scrub.size || marks.length || (rateSnap && rateSnap.exists)) {
+            let batch = db.batch();
+            let n = 0;
+            const flush = async function () { if (n) { await batch.commit(); batch = db.batch(); n = 0; } };
+            for (const item of scrub.values()) { batch.update(item.ref, item.patch); n++; if (n >= 400) await flush(); }
+            for (let i = 0; i < marks.length; i++) { batch.delete(marks[i].ref); n++; if (n >= 400) await flush(); }
+            if (rateSnap && rateSnap.exists) { batch.delete(rateRef); n++; }
+            await flush();
+        }
+    }
+
     let deletedDocs = 0;
     for (let i = 0; i < DELETION_QUERIES.length; i++) {
         const q = DELETION_QUERIES[i];
@@ -1339,6 +1478,15 @@ async function purgeAccount({ db, bucket, authApi, uid, documentIdField, light }
         deletedDocs += found.length;
     }
     await deleteOwnedGifts(db, batcher, uid, documentIdField);
+    // Shop rows are keyed uid_... and also carry a uid field. The query
+    // above catches rows with a uid; the prefix catches any without one.
+    await deleteIdPrefix(db, batcher, 'citadel_weekly', uid, documentIdField);
+    await deleteIdPrefix(db, batcher, 'citadel_purchases', uid, documentIdField);
+    // Lesson check state docs are keyed uid_<part> and uid_issues.
+    await deleteIdPrefix(db, batcher, 'citadel_quiz_state', uid, documentIdField);
+    // Premium: keep orders, events, ledger and review rows under a masked uid,
+    // clear every email field, drop the entitlement, allowance and rate docs.
+    const premiumPurge = await require('./premiumPurge').purgePremiumForAccount(db, uid);
     const mirrorRateRef = db.collection('telegram_mirror_state').doc('rate_' + String(uid).replace(/[^A-Za-z0-9_-]/g, '_').slice(0, 120));
     const mirrorRateSnap = await mirrorRateRef.get();
     if (mirrorRateSnap && mirrorRateSnap.exists) await batcher.remove(mirrorRateRef);
@@ -1409,11 +1557,30 @@ async function purgeAccount({ db, bucket, authApi, uid, documentIdField, light }
         documentIdField,
         false
     );
+    // Guilds: seat and Leader handoff, their guild chat messages, invites,
+    // requests, leftover roster rows and rate windows. Before the profile
+    // doc goes, so the users/{uid} removal trigger finds the seat already
+    // released. Both are idempotent, so either order is safe.
+    if (typeof db.runTransaction === 'function') {
+        const guildHandlers = require('./guilds').createGuildHandlers({ db: db });
+        await guildHandlers.purgeDeletedAccount(uid, username, batcher, { deletedLabel: DELETED_LABEL });
+    }
+    // Faction chats: their messages, their reactions and reply quotes on
+    // other players' messages, pins of their messages, their Leader or
+    // Officer entry, and their rate windows.
+    const factionChatHandlers = require('./factionChats').createFactionChatHandlers({ db: db });
+    await factionChatHandlers.purgeDeletedAccount(uid, username, batcher, { deletedLabel: DELETED_LABEL });
+
     // Profile tree before the auth user. Cap subcollections stay until the
     // sign-in is gone, so a stopped call cannot reset them and keep the uid.
     await deleteUserTree(batcher, db.collection('users').doc(uid), documentIdField);
     deletedDocs++;
+    await batcher.flush();
 
+    // Faction chats again, now that the profile is gone and no new faction
+    // chat post from this account can be accepted, to catch anything posted
+    // while the first pass ran. Safe to run twice.
+    await factionChatHandlers.purgeDeletedAccount(uid, username, batcher, { deletedLabel: DELETED_LABEL });
     await batcher.flush();
     await deleteAuthUser(authApi, uid);
     await wipeCapsAndUserLimits(db, batcher, uid, documentIdField, {
@@ -1430,6 +1597,7 @@ async function purgeAccount({ db, bucket, authApi, uid, documentIdField, light }
         storagePrefixes: storagePrefixes,
         authDeleted: true,
         light: guest,
+        premium: { orders: premiumPurge.orders, activeSubscription: premiumPurge.activeSubscription },
     };
 }
 

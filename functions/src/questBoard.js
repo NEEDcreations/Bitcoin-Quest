@@ -811,14 +811,28 @@ function pctOf(row) {
     return displayPct(src.passedAttempts, src.attempts);
 }
 
+// 'founders' | 'premium' | ''. Ended Premium (expiresAtMs passed) is ''.
+function premiumFlairKind(flair, nowMs) {
+    if (!flair || typeof flair !== 'object') return '';
+    if (flair.kind === 'founders') return 'founders';
+    if (flair.kind !== 'premium') return '';
+    const exp = Number(flair.expiresAtMs) || 0;
+    if (exp > 0 && exp <= (Number(nowMs) || Date.now())) return '';
+    return 'premium';
+}
+
 function publicEntry(row, rank) {
-    return {
+    const out = {
         rank: rank,
         username: displayName(row.username),
         profilePic: safePic(row.profilePic),
         passes: whole(row.passes),
         pct: pctOf(row)
     };
+    // Premium flair kind carried from the first pack (no uid is published on this board). Only when held.
+    const pf = row.pf != null ? row.pf : premiumFlairKind(row.premiumFlair);
+    if (pf) out.pf = pf;
+    return out;
 }
 
 function ranked(rows, period) {
@@ -867,6 +881,7 @@ function buildBoards(entries, nowMs) {
                 nameKey: view.nameKey || nameKeyOf(src.username),
                 profilePic: src.profilePic,
                 ghostMode: src.ghostMode === true,
+                premiumFlair: src.premiumFlair || null,
                 passes: view.passes,
                 attempts: view.attempts,
                 passedAttempts: view.passedAttempts,
@@ -962,7 +977,8 @@ async function loadUserBits(db, ids) {
         out[snap.id] = {
             username: data.username,
             profilePic: data.profilePic,
-            ghostMode: data.ghostMode === true
+            ghostMode: data.ghostMode === true,
+            premiumFlair: data.premiumFlair || null
         };
     });
     const missing = ids.filter(function (id) {
@@ -1015,6 +1031,7 @@ async function refresh(db, nowMs, opts) {
             stats: byId[id],
             username: user.username || byId[id].nameKey || '',
             profilePic: user.profilePic,
+            premiumFlair: user.premiumFlair || null,
             ghostMode: user.ghostMode === true || byId[id].ghostMode === true
         };
     });

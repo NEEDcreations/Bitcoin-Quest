@@ -157,6 +157,18 @@ function isWaitlistPath(path) {
     return path === '/waitlist' || path === '/waitlist/' || path === '/waitlist.html';
 }
 
+// Staging hosts (dev.bitcoineducation.quest, bq-staging.pages.dev and its
+// preview subdomains) call the staging Cloud Functions host. Live hosts keep
+// the exact same policy as before.
+const STAGING_FUNCTIONS_HOST = 'https://us-central1-bitcoin-quest-staging.cloudfunctions.net';
+function isStagingHost(host) {
+    host = String(host || '').toLowerCase();
+    return host === 'dev.bitcoineducation.quest' || host === 'bq-staging.pages.dev' || host.endsWith('.bq-staging.pages.dev');
+}
+function stagingConnectSrc(opts) {
+    return opts && opts.staging ? ' ' + STAGING_FUNCTIONS_HOST : '';
+}
+
 function buildCSP(nonce, opts) {
     const allowSubstackSubscribe = !!(opts && opts.allowSubstackSubscribe);
     return [
@@ -185,6 +197,7 @@ function buildCSP(nonce, opts) {
             " https://translate-pa.googleapis.com" + // Language switch: supported-languages list
             " https://www.google.com" +          // reCAPTCHA v3 (App Check token generation)
             " https://www.youtube.com" +
+            " https://embed.cloudflarestream.com" +  // TCTV ch22 BQ Originals Stream player SDK (Phil OK, Dec 17)
             " https://pagead2.googlesyndication.com" +  // AdSense (RLDA-40)
             " https://www.googletagservices.com" +
             " https://adservice.google.com" +
@@ -195,7 +208,7 @@ function buildCSP(nonce, opts) {
             " https://ep2.adtrafficquality.google", // AdSense Privacy & messaging / Funding Choices
 
         // connect-src: every outbound fetch / WebSocket the app makes
-        "connect-src 'self'" +
+        "connect-src 'self' https://media.bitcoineducation.quest" +
             " https://www.gstatic.com" +              // Firebase source maps (firebase-*.js.map)
             " https://*.googleapis.com" +           // Firestore, Auth, FCM, Storage
             " https://*.firebasestorage.app" +        // Firebase Storage (new domain)
@@ -214,7 +227,7 @@ function buildCSP(nonce, opts) {
             " https://colintalkscrypto.com" +        // CBBI data
             " https://raw.githubusercontent.com" +   // Channel data files
             " https://*.needcreations.workers.dev" + // CF Workers (search, embed-proxy, pleb-sync)
-            " https://us-central1-bitcoin-education-archive.cloudfunctions.net" +
+            " https://us-central1-bitcoin-education-archive.cloudfunctions.net" + stagingConnectSrc(opts) +
             " https://ppq.ai" +                                          // PPQ AI Tools embed
             " https://*.ppq.ai" +                                          // PPQ AI subdomains
             " https://pagead2.googlesyndication.com" +  // AdSense (RLDA-40)
@@ -230,7 +243,7 @@ function buildCSP(nonce, opts) {
 
         "img-src 'self' data: blob: https:",         // Broad: GIF picker, user avatars, YouTube thumbs
 
-        "media-src 'self' blob: https:",             // Audio (Beats), image uploads
+        "media-src 'self' blob: https: https://media.bitcoineducation.quest",             // Audio (Beats), image uploads
 
         // frame-src: iframes the app legitimately embeds
         // *** ADDING A NEW EMBED? ADD IT HERE TOO or the browser will block it. ***
@@ -239,6 +252,9 @@ function buildCSP(nonce, opts) {
         "frame-src 'self'" +
             " https://www.youtube.com" +
             " https://www.youtube-nocookie.com" +
+            " https://iframe.videodelivery.net" +    // TCTV ch22 Stream iframe (Phil OK, Dec 17)
+            " https://embed.cloudflarestream.com" +
+            " https://*.cloudflarestream.com" +
             " https://challenges.cloudflare.com" +   // Turnstile
             " https://ck121212195.github.io" +       // SAT-ARCADE game
             " https://bitcoin-education-archive.firebaseapp.com" + // Firebase Auth iframe
@@ -289,6 +305,29 @@ function buildCSP(nonce, opts) {
     ].join('; ');
 }
 
+/**
+ * /premium gets its own tight policy (Red Team L2-3): it takes an email and
+ * sends the buyer to a payment page, and it has no inline script. Scripts: its
+ * own /premium.js plus Turnstile. No ad, social or Google hosts. Turnstile needs
+ * only script-src and frame-src (Cloudflare docs). Inline <style> stays allowed
+ * (the page's CSS is in a <style> block).
+ */
+function buildPremiumCSP(opts) {
+    return [
+        "default-src 'none'",
+        "script-src 'self' https://challenges.cloudflare.com",
+        "connect-src 'self' https://us-central1-bitcoin-education-archive.cloudfunctions.net" + stagingConnectSrc(opts),
+        "frame-src https://challenges.cloudflare.com",
+        "style-src 'self' 'unsafe-inline'",
+        "img-src 'self' data:",
+        "media-src 'self'",
+        "object-src 'none'",
+        "form-action 'self'",
+        "base-uri 'none'",
+        "frame-ancestors 'self'",
+    ].join('; ');
+}
+
 /** Static headers applied to every HTML response (no nonce dependence) */
 const STATIC_HEADERS = {
     'X-Content-Type-Options':  'nosniff',
@@ -304,7 +343,7 @@ const STATIC_HEADERS = {
  * tag in the response body — streaming, no buffering.
  */
 function applySecurityHeaders(response, nonce, ref, opts) {
-    const csp = buildCSP(nonce, opts);
+    const csp = buildCSP(nonce, Object.assign({}, opts, { staging: isStagingHost(opts && opts.host) }));
 
     // Inject nonce into every <script> element (inline blocks AND external src tags).
     // A validated ref is copied onto og:url so link previews keep it.
@@ -342,11 +381,11 @@ function applySecurityHeaders(response, nonce, ref, opts) {
 }
 
 /** Build security headers object for bot-rendered pages (static HTML, no body transform needed) */
-function botPageHeaders(nonce, extraHeaders = {}) {
+function botPageHeaders(nonce, extraHeaders = {}, host) {
     return {
         'Content-Type': 'text/html;charset=UTF-8',
         'Cache-Control': 'public, max-age=86400',
-        'Content-Security-Policy': buildCSP(nonce),
+        'Content-Security-Policy': buildCSP(nonce, { staging: isStagingHost(host) }),
         ...STATIC_HEADERS,
         ...extraHeaders,
     };
@@ -554,8 +593,8 @@ function renderMiniappPage(cardId, origin, ref, src) {
 </html>`;
 }
 
-function botHtmlResponse(body, nonce, method, extraHeaders) {
-    const headers = botPageHeaders(nonce, extraHeaders || {});
+function botHtmlResponse(body, nonce, method, extraHeaders, host) {
+    const headers = botPageHeaders(nonce, extraHeaders || {}, host);
     if (method === 'HEAD') return new Response(null, { status: 200, headers });
     return new Response(body, { status: 200, headers });
 }
@@ -591,6 +630,47 @@ async function fetchOrigin(request, url) {
     const headers = new Headers(resp.headers);
     headers.delete('x-robots-tag');
     return new Response(resp.body, { status: resp.status, statusText: resp.statusText, headers });
+}
+
+// ─── Premium page ─────────────────────────────────────────────────────────────
+// /premium is a standalone static page served from Pages (premium.html). It is
+// NOT an SPA alias and must never be added to cleanAliases. Until Phil OKs the
+// public launch it is noindex + no-store, and premium.js keeps the live
+// checkout form closed (PAGE_OPEN_ON_LIVE). Flip both together.
+const PREMIUM_PAGE_PUBLIC = false;
+const PREMIUM_PATHS = new Set(['/premium', '/premium/', '/premium.html']);
+// Case and index.html variants (Red Team L2-2) are the same page: they get the
+// same noindex/no-store headers and the premium CSP, and are fetched from the
+// canonical /premium so a variant can never fall through to the app shell.
+const PREMIUM_VARIANTS = new Set(['/premium', '/premium.html', '/premium/index.html']);
+
+function isPremiumPath(path) {
+    if (PREMIUM_PATHS.has(path)) return true;
+    const p = String(path).toLowerCase().replace(/\/+$/, '');
+    return PREMIUM_VARIANTS.has(p);
+}
+
+async function servePremium(request, url, nonce, ref) {
+    let originUrl = url;
+    if (!PREMIUM_PATHS.has(url.pathname)) {
+        originUrl = new URL(url.toString());
+        originUrl.pathname = '/premium';
+    }
+    const resp = await fetchOrigin(request, originUrl);
+    const ct = resp.headers.get('content-type') || '';
+    const out = ct.includes('text/html') ? applySecurityHeaders(resp, nonce, ref, { host: url.hostname }) : resp;
+    const headers = new Headers(out.headers);
+    if (ct.includes('text/html')) {
+        // Own CSP (replaces the app-wide one) and a separate browsing context group.
+        headers.set('Content-Security-Policy', buildPremiumCSP({ staging: isStagingHost(url.hostname) }));
+        headers.set('Cross-Origin-Opener-Policy', 'same-origin');
+    }
+    if (!PREMIUM_PAGE_PUBLIC) {
+        headers.set('X-Robots-Tag', 'noindex, nofollow');
+        headers.set('Cache-Control', 'private, no-store');
+        headers.set('CDN-Cache-Control', 'no-store');
+    }
+    return new Response(out.body, { status: out.status, statusText: out.statusText, headers });
 }
 
 // ─── Real 404s (SEO) ─────────────────────────────────────────────────────────
@@ -645,13 +725,13 @@ function hasFileExtension(path) {
     return /\.[A-Za-z0-9]{1,8}$/.test(last) && !/\.html?$/i.test(last);
 }
 
-function notFoundResponse(path, nonce, method) {
+function notFoundResponse(path, nonce, method, host) {
     const extra = { 'X-Robots-Tag': 'noindex', 'Cache-Control': 'public, max-age=60' };
     if (hasFileExtension(path)) {
-        const headers = botPageHeaders(nonce, Object.assign({ 'Content-Type': 'text/plain;charset=UTF-8' }, extra));
+        const headers = botPageHeaders(nonce, Object.assign({ 'Content-Type': 'text/plain;charset=UTF-8' }, extra), host);
         return new Response(method === 'HEAD' ? null : '404 Not Found\n', { status: 404, headers });
     }
-    const headers = botPageHeaders(nonce, extra);
+    const headers = botPageHeaders(nonce, extra, host);
     return new Response(method === 'HEAD' ? null : NOT_FOUND_HTML, { status: 404, headers });
 }
 
@@ -678,7 +758,7 @@ export default {
                 const channels = await getChannelIndex();
                 if (channels && channels[id]) {
                     return new Response(renderChannelPage(id, channels[id], origin, ref), {
-                        headers: botPageHeaders(nonce),
+                        headers: botPageHeaders(nonce, undefined, url.hostname),
                     });
                 }
             }
@@ -691,7 +771,7 @@ export default {
             const page = appMatch[1];
             if (isBot(ua)) {
                 return new Response(renderAppPage(page, origin, ref), {
-                    headers: botPageHeaders(nonce),
+                    headers: botPageHeaders(nonce, undefined, url.hostname),
                 });
             }
             return Response.redirect(spaRedirectTarget(page, url.search), 302);
@@ -709,7 +789,7 @@ export default {
         if (aliasPage) {
             if (isBot(ua)) {
                 return new Response(renderAppPage(aliasPage, origin, ref), {
-                    headers: botPageHeaders(nonce),
+                    headers: botPageHeaders(nonce, undefined, url.hostname),
                 });
             }
             return Response.redirect(spaRedirectTarget(aliasPage, url.search), 302);
@@ -776,15 +856,20 @@ export default {
             const cardId = validatedCardId(url.search);
             const cardInfo = cardId && Object.prototype.hasOwnProperty.call(MINIAPP_CARDS, cardId) ? MINIAPP_CARDS[cardId] : null;
             if (achKnown) {
-                return botHtmlResponse(renderAchievementPage(ach, origin, ref), nonce, request.method, { 'Vary': 'User-Agent' });
+                return botHtmlResponse(renderAchievementPage(ach, origin, ref), nonce, request.method, { 'Vary': 'User-Agent' }, url.hostname);
             }
             if (cardInfo) {
                 return botHtmlResponse(renderMiniappPage(cardId, origin, ref, validatedSrc(url.search)), nonce, request.method, {
                     'Vary': 'User-Agent',
                     'Cache-Control': 'private, no-store',
                     'CDN-Cache-Control': 'no-store',
-                });
+                }, url.hostname);
             }
+        }
+
+        // Standalone /premium page (not an SPA alias).
+        if (isPremiumPath(path) && (request.method === 'GET' || request.method === 'HEAD')) {
+            return servePremium(request, url, nonce, ref);
         }
 
         // Digital Asset Links for the Android TWA. Never wrap a miss in the HTML 404 shell,
@@ -818,11 +903,11 @@ export default {
         if (resp.status === 404 && (request.method === 'GET' || request.method === 'HEAD') && !isAppShellPath(path)) {
             const slashTarget = trailingSlashTarget(url);
             if (slashTarget) return Response.redirect(slashTarget, 301);
-            return notFoundResponse(path, nonce, request.method);
+            return notFoundResponse(path, nonce, request.method, url.hostname);
         }
         const ct   = resp.headers.get('content-type') || '';
         if (ct.includes('text/html')) {
-            return applySecurityHeaders(resp, nonce, ref, { allowSubstackSubscribe: isWaitlistPath(path) });
+            return applySecurityHeaders(resp, nonce, ref, { allowSubstackSubscribe: isWaitlistPath(path), host: url.hostname });
         }
         return resp;
     },

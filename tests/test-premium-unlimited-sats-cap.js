@@ -18,7 +18,8 @@ const paid = require('../functions/src/paidPremiumLifetime');
 const NOW = Date.UTC(2027, 0, 10);
 const DAY = 86400000;
 const adult = { over18: true };
-const paidEnt = { subscriptionUntilMs: NOW + 20 * DAY, stripeSubscriptionId: 'sub_1', autoRenew: true };
+// A paid card subscription carries proof of a paid invoice (firstPaidInvoiceAtMs).
+const paidEnt = { subscriptionUntilMs: NOW + 20 * DAY, stripeSubscriptionId: 'sub_1', autoRenew: true, firstPaidInvoiceAtMs: NOW - 10 * DAY };
 
 // Pull the real lifetime-cap block out of claimSats and run it against a fake tx.
 function loadLifetimeGate() {
@@ -78,8 +79,12 @@ function loadClientCap() {
     await test('free trial user is still blocked at 15,000', async () => {
         const ent = Object.assign({}, paidEnt, { trialUntilMs: NOW + 3 * DAY });
         assert.match(await gate({ store: { [entPath]: ent }, withdrawn: 15000, amount: 100 }) || '', /Lifetime cap reached/);
-        const over = Object.assign({}, paidEnt, { trialUntilMs: NOW - 1 });
-        assert.strictEqual(await gate({ store: { [entPath]: over }, withdrawn: 15000, amount: 100 }), null);
+        // Red Team #322 F-1: trial ended, no paid invoice yet (grace): still capped.
+        const over = Object.assign({}, paidEnt, { trialUntilMs: NOW - 1, firstPaidInvoiceAtMs: null });
+        assert.match(await gate({ store: { [entPath]: over }, withdrawn: 15000, amount: 100 }) || '', /Lifetime cap reached/);
+        // Once the first invoice is paid, the perk applies.
+        const paidOver = Object.assign({}, paidEnt, { trialUntilMs: NOW - 1 });
+        assert.strictEqual(await gate({ store: { [entPath]: paidOver }, withdrawn: 15000, amount: 100 }), null);
     });
     await test('referral-week Premium user is still blocked at 15,000', async () => {
         assert.match(await gate({ store: { [entPath]: Object.assign({}, paidEnt, { referralWeek: true }) }, withdrawn: 15000, amount: 100 }) || '', /Lifetime cap reached/);

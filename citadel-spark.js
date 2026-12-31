@@ -442,8 +442,8 @@
         wrap.appendChild(el('div', null, '🏰')).style.cssText = 'font-size:3rem;margin-bottom:12px;';
         var card = el('div', 'cs-card');
         card.appendChild(el('div', 'cs-label', LABEL));
-        card.appendChild(el('div', 'cs-title', 'USE XP TO CONSTRUCT YOUR OWN CITADEL!'));
-        card.appendChild(el('div', 'cs-desc', 'Spend your hard-earned XP to build, upgrade, and defend your own citadel. Stack XP now and be ready when the gates open.'));
+        card.appendChild(el('div', 'cs-title', 'COLLECT CITADEL PARTS WITH ORANGETIX!'));
+        card.appendChild(el('div', 'cs-desc', 'Anyone can collect the basic Citadel parts with OrangeTix earned through real play. Premium unlocks the bigger ones. Building opens later.'));
         wrap.appendChild(card);
         wrap.appendChild(buildPlayer());
         wrap.appendChild(buildGallery());

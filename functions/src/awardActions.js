@@ -707,7 +707,11 @@ function pvpBadgeNeed(badgeId) {
 function pvpBadgeAllowed(badgeId, user) {
     const need = pvpBadgeNeed(badgeId);
     if (!need) return true;
-    const have = Number(user && user[need.field]) || 0;
+    let have = Number(user && user[need.field]) || 0;
+    // Badge-only totals (public matches only) once the player has them.
+    const u = user || {};
+    if (need.field === 'pvpWins' && typeof u.pvpBadgeWins === 'number') have = Number(u.pvpBadgeWins) || 0;
+    if (need.field === 'pvpBestStreak' && typeof u.pvpBadgeBestStreak === 'number') have = Number(u.pvpBadgeBestStreak) || 0;
     return have >= need.need;
 }
 

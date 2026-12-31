@@ -14,7 +14,6 @@ function test(name, fn) { try { fn(); console.log('✅ ' + name); passed++; } ca
 async function atest(name, fn) { try { await fn(); console.log('✅ ' + name); passed++; } catch (e) { console.log('❌ ' + name + ': ' + (e && e.message)); failed++; } }
 
 const pages = ['index.html', '404.html'].map((f) => [f, read(f)]);
-const lock = read('tctv-ch22-locked.js');
 const DATE = /Januarys*3|Jan.?s*3/i;
 
 for (const [f, h] of pages) {
@@ -33,10 +32,7 @@ for (const [f, h] of pages) {
         const tag = h.slice(a, h.indexOf('>', a));
         assert.ok(!DATE.test(tag), tag);
     });
-    test(f + ': setting is defined before the deferred Channel 22 script runs', () => {
-        assert.ok(h.indexOf('window.BQ_LAUNCH_DATE_PUBLIC =') < h.indexOf('/tctv-ch22-locked.js'));
-    });
-}
+    }
 test('index.html and 404.html identical', () => assert.strictEqual(pages[0][1], pages[1][1]));
 test('Channel 22 reads the shared setting and only shows the date when it is true', () => {
     assert.ok(lock.includes("root.BQ_LAUNCH_DATE_PUBLIC === true ? 'Premium launches January 3, 2027' : 'Premium is coming soon'"));

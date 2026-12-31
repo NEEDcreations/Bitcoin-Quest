@@ -274,6 +274,7 @@
     }
 
     function isEligiblePlayback() {
+        if (ch22Blocked()) return false;
         if (!dailyTaskEnabled()) return false;
         if (!onTv() || !watchUser()) return false;
         var f = playbackFlags();
@@ -304,6 +305,14 @@
 
     function onTv() {
         return window._tctvActive === true && !!document.getElementById('tctv-video-container');
+    }
+
+    // Channel 22 (BQ Originals) is Premium only. Never start or send a
+    // heartbeat for a free or signed-out viewer, or for a kids, family or
+    // classroom account, even if a video id is present. The server checks
+    // entitlement again and does not trust this.
+    function ch22Blocked() {
+        return typeof window.tctvCh22Locked === 'function' && window.tctvCh22Locked() === true;
     }
 
     function clockFresh(now) {
@@ -541,6 +550,7 @@
 
     function sendHeartbeat() {
         if (busy() || heartbeatsDone()) return;
+        if (ch22Blocked()) return;
         if (!isEligiblePlayback()) return;
         if (typeof firebase === 'undefined' || !firebase.functions) return;
         inflight = true;
@@ -605,7 +615,7 @@
         observeRow();
         samplePlay();
         if (onTv() && watchUser()) nudgeEmbed();
-        if (heartbeatsDone() || document.visibilityState !== 'visible' || !watchUser() || !onTv()) {
+        if (heartbeatsDone() || document.visibilityState !== 'visible' || !watchUser() || !onTv() || ch22Blocked()) {
             disarm();
             render();
             return;

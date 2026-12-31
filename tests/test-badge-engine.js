@@ -891,6 +891,7 @@ queue.push(test('badge ladders never pay a harder rung less, and the UI table ma
         'bip_118', 'bip_119', 'bip_324', 'bip_347', 'bip_348', 'bip_349', 'bip_352', 'bip_353',
         'bip_360', 'bip_443', 'bip_85', 'bip_86',
         'core_contributor', 'hive_mind_champion', 'honey_badger_champion',
+        'premium_founders', 'premium_member',
         'race_badger_dont_quit', 'race_still_buzzing',
     ];
     assert.deepStrictEqual(catalogOnly.filter(function (id) { return colOnly.indexOf(id) === -1; }), awaitingTier);

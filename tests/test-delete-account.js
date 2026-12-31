@@ -495,6 +495,12 @@ function world() {
         'satoshiFavor/current/contributors/u1_chat': { uid: 'u1', username: 'Alice', points: 5 },
         'buddy_matches/bm1': { user1: { uid: 'u1', name: 'Alice' }, user2: { uid: 'u2', name: 'Bob' } },
         'pvp_matches/pm1': { player1: { uid: 'u2' }, player2: { uid: 'u1' } },
+        'citadel_weekly/u1_2026-12-28': { uid: 'u1', weekKey: '2026-12-28', spent: 75 },
+        'citadel_weekly/u2_2026-12-28': { uid: 'u2', weekKey: '2026-12-28', spent: 100 },
+        'citadel_purchases/u1_reqAAAAAAAA1': { uid: 'u1', kind: 'stage', partId: 'walls' },
+        'citadel_purchases/u1_reqBUILD0001': { uid: 'u1', kind: 'build', lessonPartId: 'lesson_keep' },
+        'citadel_purchases/u2_reqKEEP00001': { uid: 'u2', kind: 'stage', partId: 'vault' },
+        'citadel_purchases/u1_noprefixfield': { kind: 'stage', partId: 'tower' },
         'hotTopics/latest': { summary: 'public topics' },
     };
     for (let i = 0; i < del.BATCH_LIMIT + 50; i++) {
@@ -521,7 +527,7 @@ const RETAINED_KEYS = [
     'cipher_wins/win1',
     'lightning_addresses/addr1',
     'referrals/u1',
-    'reports/rep1',
+
     'satoshiFavor/current/cooldowns/u1_rig1',
 ];
 
@@ -849,6 +855,12 @@ function auth(uid, extras) {
         assert.ok(db.docs.has('gift_pending_pairs/u2_u3'));
         assert.strictEqual(db.docs.has('action_cooldowns/u1_chat_message'), false);
         assert.ok(db.docs.has('action_cooldowns/u2_chat_message'));
+        assert.strictEqual(db.docs.has('citadel_weekly/u1_2026-12-28'), false);
+        assert.ok(db.docs.has('citadel_weekly/u2_2026-12-28'));
+        assert.strictEqual(db.docs.has('citadel_purchases/u1_reqAAAAAAAA1'), false);
+        assert.strictEqual(db.docs.has('citadel_purchases/u1_reqBUILD0001'), false);
+        assert.strictEqual(db.docs.has('citadel_purchases/u1_noprefixfield'), false, 'prefix delete covers a missing uid field');
+        assert.ok(db.docs.has('citadel_purchases/u2_reqKEEP00001'));
         assert.strictEqual(db.docs.has('raid_daily_caps/u1_2026-10-22_chat'), false);
         assert.ok(db.docs.has('raid_daily_caps/u2_2026-10-22_chat'));
         assert.strictEqual(db.docs.has('rate_limits/bridge_u1'), false);
@@ -894,6 +906,11 @@ function auth(uid, extras) {
         });
 
         assert.deepStrictEqual(snapshot(db, RETAINED_KEYS), before);
+        // Reports stay, with the deleted account's reporter uid and name anonymized.
+        assert.strictEqual(db.docs.has('reports/rep1'), true);
+        assert.strictEqual(db.docs.get('reports/rep1').reporterUid, '[deleted]');
+        assert.strictEqual(db.docs.get('reports/rep1').reporterName, '[deleted]');
+        assert.strictEqual(db.docs.get('reports/rep1').reason, 'spam');
         ['beats/u1/', 'beats-covers/u1/', 'avatars/u1/'].forEach(function(prefix) {
             assert.ok(bucket.calls.indexOf(prefix) !== -1, prefix);
         });
@@ -916,6 +933,142 @@ function auth(uid, extras) {
         assert.ok(db.docs.has('users/u2'));
         assert.ok(db.docs.has('gifts/g2'));
         assert.ok(db.commits.length >= commitsAfter);
+    });
+
+    await testAsync('citadel weekly counters and purchases are removed for the deleted uid only', async function() {
+        const data = {
+            'users/u4': { username: 'Dee' },
+            'citadel_weekly/u4_2027-01-04': { uid: 'u4', spent: 75 },
+            'citadel_weekly/u5_2027-01-04': { uid: 'u5', spent: 120 },
+            'citadel_purchases/u4_reqONLYME01': { uid: 'u4', kind: 'stage' },
+            'citadel_purchases/u4_nofilteruid': { kind: 'build' },
+            'citadel_purchases/u5_reqKEEPME01': { uid: 'u5', kind: 'stage' },
+        };
+        const db = createFakeDb(data);
+        await del.purgeAccount({ db: db, bucket: createBucket([]), authApi: okAuth(), uid: 'u4', documentIdField: '__name__' });
+        assert.strictEqual(db.docs.has('citadel_weekly/u4_2027-01-04'), false);
+        assert.strictEqual(db.docs.has('citadel_purchases/u4_reqONLYME01'), false);
+        assert.strictEqual(db.docs.has('citadel_purchases/u4_nofilteruid'), false);
+        assert.ok(db.docs.has('citadel_weekly/u5_2027-01-04'));
+        assert.ok(db.docs.has('citadel_purchases/u5_reqKEEPME01'));
+        assert.ok(del.RETAINED_COLLECTIONS.indexOf('citadel_weekly') === -1);
+        assert.ok(del.RETAINED_COLLECTIONS.indexOf('citadel_purchases') === -1);
+        const src = fs.readFileSync(path.join(root, 'functions', 'src', 'deleteAccount.js'), 'utf8');
+        assert.ok(src.includes("deleteIdPrefix(db, batcher, 'citadel_weekly'"));
+        assert.ok(src.includes("deleteIdPrefix(db, batcher, 'citadel_purchases'"));
+    });
+
+    await testAsync('citadel lesson check sets and state are removed for the deleted uid only', async function() {
+        const data = {
+            'users/u4': { username: 'Dee' },
+            'citadel_quiz_sets/aaaa0000000000000000000000000001': { uid: 'u4', lessonPartId: 'lesson_walls' },
+            'citadel_quiz_sets/bbbb0000000000000000000000000002': { uid: 'u5', lessonPartId: 'lesson_walls' },
+            'citadel_quiz_state/u4_lesson_walls': { uid: 'u4', retryAtMs: 1 },
+            'citadel_quiz_state/u4_issues': { issues: [] },
+            'citadel_quiz_state/u5_lesson_walls': { uid: 'u5', retryAtMs: 1 },
+        };
+        const db = createFakeDb(data);
+        await del.purgeAccount({ db: db, bucket: createBucket([]), authApi: okAuth(), uid: 'u4', documentIdField: '__name__' });
+        assert.strictEqual(db.docs.has('citadel_quiz_sets/aaaa0000000000000000000000000001'), false);
+        assert.strictEqual(db.docs.has('citadel_quiz_state/u4_lesson_walls'), false);
+        assert.strictEqual(db.docs.has('citadel_quiz_state/u4_issues'), false, 'prefix delete covers the rate doc without a uid field');
+        assert.ok(db.docs.has('citadel_quiz_sets/bbbb0000000000000000000000000002'));
+        assert.ok(db.docs.has('citadel_quiz_state/u5_lesson_walls'));
+    });
+
+    await testAsync('deletion anonymizes the player in saved report context, including reports between other players', async function() {
+        const chatReports = require(path.join(root, 'functions', 'src', 'chatReports'));
+        const gone = 'goneUID123';
+        const saved = chatReports.contextOf([
+            { id: 'a', data: function() { return { uid: gone, name: 'OldAlice', text: 'I am OldAlice', atMs: 1 }; } },
+            { id: 'b', data: function() { return { uid: 'u2', name: 'Bob', text: 'hey @AliceA and goneUID123, AliceAlicia stays', atMs: 2 }; } },
+            { id: 'c', data: function() { return { uid: 'u3', name: 'Carol', text: 'nothing about them', atMs: 3 }; } },
+        ]);
+        assert.strictEqual(saved[0].uid, gone);
+        const unrelated = { reporterUid: 'u2', reportedUid: 'u3', contextMessages: [{ id: 'z', uid: 'u3', name: 'Carol', text: 'hello', createdAtMs: 1 }] };
+        const db = createFakeDb({
+            'users/goneUID123': { username: 'AliceA', points: 0 },
+            'users/u2': { username: 'Bob', points: 0 },
+            'users/u3': { username: 'Carol', points: 0 },
+            'reports/bystander': { source: 'guild_chat', reporterUid: 'u2', reportedUid: 'u3', messageId: 'c', messageText: 'nothing about them', contextMessages: saved, status: 'pending' },
+            'reports/legacy': { source: 'faction_chat', reporterUid: 'u2', reportedUid: gone, reportedName: 'AliceA', messageId: 'l1', messageText: 'aliceA here',
+                contextMessages: [
+                    { id: 'l1', name: 'EarlierName', text: 'first', createdAtMs: 1 },
+                    { id: 'l2', name: 'AliceA', text: 'second', createdAtMs: 2 },
+                    { id: 'l3', name: 'Bob', text: 'AliceA?', createdAtMs: 3 },
+                ], status: 'pending' },
+            'reports/filed': { source: 'pvp_private_room', reporterUid: gone, reportedUid: 'u2', reporterName: 'AliceA',
+                contextMessages: [{ id: 'p1', senderUid: gone, senderName: 'PastName', text: 'room', mentions: [gone, 'u2'] }] },
+            'reports/unrelated': unrelated,
+        });
+        const bucket = createBucket([]);
+        await del.purgeAccount({ db: db, bucket: bucket, authApi: okAuth(), uid: gone, documentIdField: '__name__' });
+        const by = db.docs.get('reports/bystander');
+        assert.strictEqual(by.reporterUid, 'u2');
+        assert.strictEqual(by.status, 'pending');
+        assert.deepStrictEqual(by.contextMessages[0], { id: 'a', name: '[deleted]', text: 'I am [deleted]', createdAtMs: 1, uid: '[deleted]' });
+        assert.deepStrictEqual(by.contextMessages[1], { id: 'b', name: 'Bob', text: 'hey @[deleted] and [deleted], AliceAlicia stays', createdAtMs: 2, uid: 'u2' });
+        assert.deepStrictEqual(by.contextMessages[2], saved[2]);
+        const legacy = db.docs.get('reports/legacy');
+        assert.strictEqual(legacy.reportedUid, '[deleted]');
+        assert.strictEqual(legacy.reportedName, '[deleted]');
+        assert.deepStrictEqual(legacy.contextMessages.map(function(m) { return [m.name, m.text]; }), [
+            ['[deleted]', 'first'], ['[deleted]', 'second'], ['Bob', '[deleted]?'],
+        ]);
+        assert.strictEqual(legacy.messageText, '[deleted] here');
+        const filed = db.docs.get('reports/filed');
+        assert.strictEqual(filed.reporterUid, '[deleted]');
+        assert.deepStrictEqual(filed.contextMessages[0], { id: 'p1', senderUid: '[deleted]', senderName: '[deleted]', text: 'room', mentions: ['[deleted]', 'u2'] });
+        assert.deepStrictEqual(db.docs.get('reports/unrelated'), unrelated);
+        const all = JSON.stringify([by, legacy, filed]);
+        assert.ok(all.indexOf(gone) === -1 && all.indexOf('OldAlice') === -1);
+        await del.purgeAccount({ db: db, bucket: bucket, authApi: okAuth(), uid: gone, documentIdField: '__name__' });
+        assert.strictEqual(JSON.stringify([db.docs.get('reports/bystander'), db.docs.get('reports/legacy'), db.docs.get('reports/filed')]), all);
+    });
+
+    await testAsync('deletion skips one and two character names but still scrubs the uid and normal names', async function() {
+        for (const shortName of ['A', 'Al']) {
+            const gone = 'goneUID123';
+            const other = { id: 'b', uid: 'u2', name: 'Bob', text: 'a Al plan for AliceA, see ' + gone, createdAtMs: 2 };
+            const db = createFakeDb({
+                'users/goneUID123': { username: shortName, displayName: 'AliceA', points: 0 },
+                'users/u2': { username: 'Bob', points: 0 },
+                'users/u3': { username: 'Carol', points: 0 },
+                'reports/bystander': { source: 'guild_chat', reporterUid: 'u2', reportedUid: 'u3', messageId: 'b', messageText: shortName + ' message about AliceA',
+                    contextMessages: [
+                        { id: 'a', uid: gone, name: shortName, text: 'I said ' + gone, createdAtMs: 1 },
+                        Object.assign({}, other),
+                    ], status: 'pending' },
+                'reports/untouched': { source: 'faction_chat', reporterUid: 'u2', reportedUid: 'u3', messageText: shortName + ' and ' + shortName,
+                    contextMessages: [{ id: 'z', name: shortName, text: shortName + ' here' }] },
+                'reports/about': { source: 'guild_chat', reporterUid: 'u2', reportedUid: gone, reportedName: shortName, messageId: 'c',
+                    messageText: 'hi ' + gone, contextMessages: [{ id: 'c', name: shortName, text: 'legacy message' }] },
+            });
+            await del.purgeAccount({ db: db, bucket: createBucket([]), authApi: okAuth(), uid: gone, documentIdField: '__name__' });
+            const by = db.docs.get('reports/bystander');
+            assert.deepStrictEqual(by.contextMessages[0], { id: 'a', uid: '[deleted]', name: '[deleted]', text: 'I said [deleted]', createdAtMs: 1 });
+            assert.strictEqual(by.contextMessages[1].text, 'a Al plan for [deleted], see [deleted]');
+            assert.strictEqual(by.messageText, shortName + ' message about [deleted]');
+            assert.deepStrictEqual(db.docs.get('reports/untouched'), { source: 'faction_chat', reporterUid: 'u2', reportedUid: 'u3', messageText: shortName + ' and ' + shortName,
+                contextMessages: [{ id: 'z', name: shortName, text: shortName + ' here' }] });
+            const about = db.docs.get('reports/about');
+            assert.strictEqual(about.reportedUid, '[deleted]');
+            assert.strictEqual(about.reportedName, '[deleted]');
+            assert.strictEqual(about.messageText, 'hi [deleted]');
+            assert.deepStrictEqual(about.contextMessages[0], { id: 'c', name: '[deleted]', text: 'legacy message' });
+            assert.ok(JSON.stringify([by, about]).indexOf(gone) === -1);
+        }
+
+        // A three character name is still matched as a whole word.
+        const db = createFakeDb({
+            'users/goneUID123': { username: 'Sam', points: 0 },
+            'users/u2': { username: 'Bob', points: 0 },
+            'reports/normal': { source: 'guild_chat', reporterUid: 'u2', reportedUid: 'u3', messageText: 'hi @sam, Sammy stays',
+                contextMessages: [{ id: 'z', name: 'Sam', text: 'Sam wrote this' }] },
+        });
+        await del.purgeAccount({ db: db, bucket: createBucket([]), authApi: okAuth(), uid: 'goneUID123', documentIdField: '__name__' });
+        assert.deepStrictEqual(db.docs.get('reports/normal'), { source: 'guild_chat', reporterUid: 'u2', reportedUid: 'u3', messageText: 'hi @[deleted], Sammy stays',
+            contextMessages: [{ id: 'z', name: '[deleted]', text: '[deleted] wrote this' }] });
     });
 
     await testAsync('a missing username reservation and a second empty account still succeed', async function() {

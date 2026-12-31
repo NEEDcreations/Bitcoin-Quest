@@ -1078,6 +1078,33 @@
             visibility: hidden;
             pointer-events: none;
         }
+        /* Phones: the floating Quest pill must not cover an open buddy DM,
+           and every DM panel/composer must fit narrow viewports without horizontal shift. */
+        @media (max-width: 900px) {
+            body:has(#dmWindow .buddy-dm-banner) #nachoQuestPill {
+                visibility: hidden !important;
+                pointer-events: none !important;
+            }
+            #dmWindow > div {
+                box-sizing: border-box;
+                max-width: 100%;
+                overflow-x: clip !important;
+            }
+            #dmWindow > div > div:has(> #dmInput) {
+                box-sizing: border-box;
+                width: 100%;
+                min-width: 0;
+                padding-left: 12px !important;
+                padding-right: 12px !important;
+                gap: 6px !important;
+            }
+            #dmWindow #dmInput {
+                box-sizing: border-box;
+                flex: 1 1 0% !important;
+                width: 0;
+                min-width: 0;
+            }
+        }
         .home-credits { background: rgba(255,255,255,0.03); border: 1px solid var(--border); border-radius: 16px; padding: 24px 30px; margin-bottom: 40px; text-align: left; }
         .home-credits p { color: var(--text-dim); font-size: 1rem; margin-bottom: 8px; line-height: 1.6; }
         .home-credits p:last-child { margin-bottom: 0; }
@@ -1672,8 +1699,9 @@
     @media (max-width:420px) { #citadelTopBanner.citadel-top-banner { gap:10px; min-height:76px; padding:12px 14px; } #citadelTopBanner .ctb-icon { font-size:2.2rem; } #citadelTopBanner .ctb-title { font-size:1.45rem; } #citadelTopBanner .ctb-sub { font-size:.74rem; } #citadelTopBanner .ctb-status { font-size:.68rem; padding:5px 9px; } }
     @media (max-width:360px) { #citadelTopBanner.citadel-top-banner { gap:8px; min-height:56px; margin-bottom:4px; padding:6px 10px; } #citadelTopBanner .ctb-icon { font-size:1.6rem; } #citadelTopBanner .ctb-title { font-size:1.3rem; } #citadelTopBanner .ctb-sub { font-size:.68rem; white-space:nowrap; } #citadelTopBanner .ctb-status { font-size:.62rem; padding:4px 7px; letter-spacing:.08em; } #citadelTopBanner .ctb-go { font-size:1.5rem; } }
     /* Premium perks on the Citadel top banner (Jan 3 Premium launch): top 5 locked Jan 3 Premium perks, ending with AND MORE! */
+    #citadelTopBanner .ctb-includes-foot { display:block; margin:6px 0 0; font-size:.7rem; line-height:1.3; color:#ddd6fe; }
     #citadelTopBanner .ctb-perks { display:flex; flex-wrap:wrap; gap:5px 6px; margin:7px 0 0; padding:0; }
-    #citadelTopBanner .ctb-perks > span { font-size:.76rem; font-weight:700; line-height:1.25; color:#f5f3ff; background:rgba(17,24,39,.55); border:1px solid rgba(216,180,254,.55); border-radius:999px; padding:3px 9px; max-width:100%; white-space:nowrap; }
+    #citadelTopBanner .ctb-perks > span { font-size:.76rem; font-weight:700; line-height:1.25; color:#f5f3ff; background:rgba(17,24,39,.55); border:1px solid rgba(216,180,254,.55); border-radius:999px; padding:3px 9px; max-width:100%; white-space:normal; overflow-wrap:anywhere; box-sizing:border-box; }
     #citadelTopBanner .ctb-perks > span.ctb-perk-lead { color:#1c1007; background:linear-gradient(135deg,#fbbf24,#f7931a); border-color:#fcd34d; font-weight:900; }
     #citadelTopBanner .ctb-perks > span.ctb-perk-more { color:#fde68a; background:transparent; border-style:dashed; border-color:rgba(253,230,138,.7); font-weight:900; letter-spacing:.04em; }
     @media (max-width:420px) { #citadelTopBanner .ctb-perks { gap:4px 5px; margin-top:6px; } #citadelTopBanner .ctb-perks > span { font-size:.7rem; padding:3px 8px; } }
@@ -1684,6 +1712,7 @@
         #citadelTopBanner .ctb-head { flex:1 1 7rem; }
         #citadelTopBanner .ctb-actions { display:flex; align-items:center; gap:10px; flex:0 0 auto; margin-left:auto; }
         #citadelTopBanner .ctb-perks { order:10; flex:1 0 100%; }
+        #citadelTopBanner .ctb-includes-foot { order:11; flex:1 0 100%; }
         #citadelTopBanner .ctb-copy { display:contents; }
         #citadelTopBanner .ctb-head { display:flex; flex-direction:column; gap:2px; min-width:min-content; }
         #citadelTopBanner .ctb-icon { font-size:2.2rem; margin-right:2px; }
@@ -2199,17 +2228,19 @@
             </aside>
             <div class="home-inner">
                 <!-- Citadel top banner: big copy of the More quests Citadel row, top of Home. Opens the same Citadel tab. -->
-                <button type="button" id="citadelTopBanner" class="citadel-top-banner" onclick="if(window.openTodayQuest)window.openTodayQuest('citadel')" aria-label="Citadel Spark, coming soon. Premium perks: no maximum on sats claims, no ads anywhere, monthly streak freezes, private PvP rooms, Premium flair, badges, and cosmetics, exclusive Timechain TV channel 22, redacted, locked for Premium members, and more. Opens the Citadel">
+                <button type="button" id="citadelTopBanner" class="citadel-top-banner" onclick="if(window.openTodayQuest)window.openTodayQuest('citadel')" aria-label="Citadel Spark, coming soon. What Premium includes: A higher rewards limit. The bigger Citadel parts: the Keep, the Lightning Turret and the Vault. Building opens later. 100 Embers every month for Nook cosmetics. 2 streak freezes a month. Premium flair and supporter badges. Private PvP rooms. Paying never changes who wins a battle. Timechain TV background audio: keep listening to Bitcoin Quest Originals when you switch apps or lock your screen. Epoch Passes: seasonal cosmetics and Embers. Go ad-free with Premium.">
                     <span class="ctb-icon" aria-hidden="true">🏰</span>
                     <span class="ctb-copy"><span class="ctb-head"><span class="ctb-title">Citadel Spark</span><span class="ctb-sub" id="citadelTopBannerSub">Coming soon</span></span><span class="ctb-perks" id="citadelTopBannerPerks" role="list" aria-label="Top Premium perks">
-                        <span role="listitem" class="ctb-perk-lead">No maximum on sats claims</span>
-                        <span role="listitem">No ads anywhere</span>
-                        <span role="listitem">Monthly streak freezes</span>
-                        <span role="listitem">Private PvP rooms</span>
-                        <span role="listitem">Premium flair/<wbr>badges/<wbr>cosmetics</span>
-                        <span role="listitem" class="ctb-perk-ch22"><span aria-hidden="true">🔒</span> Exclusive Timechain TV channel 22: [REDACTED]</span>
-                        <span role="listitem" class="ctb-perk-more">AND MORE!</span>
-                    </span></span>
+                        <span role="listitem" class="ctb-perk-lead">A higher rewards limit.</span>
+                        <span role="listitem">The bigger Citadel parts: the Keep, the Lightning Turret and the Vault. Building opens later.</span>
+                        <span role="listitem">100 Embers every month for Nook cosmetics.</span>
+                        <span role="listitem">2 streak freezes a month.</span>
+                        <span role="listitem">Premium flair and supporter badges.</span>
+                        <span role="listitem">Private PvP rooms. Paying never changes who wins a battle.</span>
+                        <span role="listitem">Timechain TV background audio: keep listening to Bitcoin Quest Originals when you switch apps or lock your screen.</span>
+                        <span role="listitem">Epoch Passes: seasonal cosmetics and Embers.</span>
+                        <span role="listitem">Go ad-free with Premium.</span>
+                    </span><span class="ctb-includes-foot" id="citadelTopBannerIncludesFoot">Learning, quests, trivia and lesson parts stay free for everyone.</span></span>
                     <span class="ctb-actions"><span class="ctb-status">Coming soon</span><span class="ctb-go" aria-hidden="true">›</span></span>
                 </button>
 
@@ -3104,35 +3135,42 @@
 
     <script src="/kill-switch.js?v=20261128_v2744" defer></script>
     <script src="/survey.js?v=20261128_v2744" defer></script>
-    <script src="/ranking.js?v=20261226_v2892" defer></script>    <!-- Critical: needed for initial page render -->
-    <script src="/tctv-ch22-locked.js?v=20261224_v2889" defer></script>
+    <script src="/ranking.js?v=20261230_v2907" defer></script>    <!-- Critical: needed for initial page render -->
     <script src="/bundle.min.js?v=20261231_v2951" defer fetchpriority="high"></script>
 
     <script src="/bundle-ready.js?v=20261027_v2394" defer></script>
-    <script src="/features.registry.js?v=20261226_v2892" defer></script>
+    <script src="/features.registry.js?v=20261230_v2902" defer></script>
     <script src="/favorites.js?v=20261105_v2501" defer></script>
-    <script src="/tctv-originals.js?v=20261209_v2804" defer></script>
+    <script src="/tctv-originals.js?v=20261230_ch22_r2" defer></script>
     <script src="/tctv-originals-player.js?v=20261128_v2744" defer></script>
     <script src="/tctv-chrome.js?v=20261220_v2873" defer></script>
-    <script src="/tctv-watch.js?v=20261209_v2829" defer></script>
+    <script src="/tctv-watch.js?v=20261230_v2902" defer></script>
     <script src="/tctv-drip.js?v=20261226_v2892" defer></script>
+    <script src="/tctv-ch22-catalog.js?v=20261230_ch22_r2" defer></script>
+    <script src="/tctv-bq-originals-channel.js?v=20261230_ch22_r2" defer></script>
+    <script src="/premium-buy.js?v=20261230_v2906" defer></script>
+    <script src="/pvp-private-rooms.js?v=20261230_v2906" defer></script>
+    <script src="/epoch-pass.js?v=20261217_ppvp" defer></script>
 
     <script src="/today-card.js?v=20261210_v2848" defer></script>
     <script src="/holiday-prompts.js?v=20261223_v2885" defer></script>
     <script src="/explore-topic.js?v=20261209_v2846" defer></script>
-    <script src="/citadel-spark.js?v=20261220_v2877" defer></script>
+    <script src="/citadel-spark.js?v=20261230_v2902" defer></script>
     <script src="/achievement-share.js?v=20261220_v2879" defer></script>
 
     <script src="/bip-breakthrough.js?v=20261226_v2892" defer></script>
     <script src="/faction-race-prizes.js?v=20261216_v2861" defer></script>
+    <script src="/guilds.js?v=20261230_v2946" defer></script>
+    <script src="/faction-chat.js?v=20261230_v2946" defer></script>
     
-    <script src="/miniapp-share.js?v=20261128_v2744" defer></script>
-    <script src="/pvp-lobby-alert.js?v=20261118_v2605" defer></script>
+    <script src="/miniapp-share.js?v=20261230_v2902" defer></script>
+    <script src="/pvp-lobby-alert.js?v=20261230_v2906" defer></script>
     <script src="/patches.js?v=20261226_v2892" defer></script>
     <script src="/onboarding.js?v=20261219_v2871" defer></script>
-    <script src="/learning-quests.js?v=20261226_v2892" defer></script>
-    <script src="/ads.js?v=20261230_v2939" defer></script>
-    <script src="/desktop-rails.js?v=20261226_v2892" defer></script>
+    <script src="/learning-quests.js?v=20261230_v2946" defer></script>
+    <script src="/ads.js?v=20261230_v2946" defer></script>
+    <script src="/desktop-rails.js?v=20261230_v2902" defer></script>
+
     <!-- timechain-tv.js is lazy-loaded on demand (282KB saved on non-TCTV page loads) -->
     <!-- Beats censor runs before chat, notifications, and Bitcoin Beats draw titles. -->
     <script src="/beats-censor.js?v=20261022_v2322"></script>
@@ -3146,18 +3184,18 @@
             'satoshi-favor.js?v=20261229_v2894'
         ];
         var _lazyScripts = [
-            'quests.js?v=20261226_v2892',
+            'quests.js?v=20261230_v2946',
             'hot-topics.js?v=20261128_v2744',
-            'pvp.js?v=20261118_v2605','pvp-enhance.js?v=20261226_v2892','nacho-qa.js?v=20261231_v2951',
-            'scholar.js?v=20261105_v2490','beats.js?v=20261224_v2888',
+            'pvp.js?v=20261230_v2902','pvp-enhance.js?v=20261226_v2892','nacho-qa.js?v=20261231_v2951',
+            'scholar.js?v=20261105_v2490','beats.js?v=20261230_v2902',
             'lightning.js?v=20261128_v2744','lightning-tips.js?v=20261219_v2871',
-            'notifications.js?v=20261226_v2892','gifting.js?v=20261226_v2892','guide.js?v=20261128_v2744','modules.js?v=20261106_v2512',
+            'notifications.js?v=20261226_v2892','gifting.js?v=20261230_v2902','guide.js?v=20261128_v2744','modules.js?v=20261106_v2512',
             'first-purchase.js?v=20260411','shareable-certs.js?v=20261028_v2410',
             'sats-vs-bits.js?v=20261030_v2440','tips-integrations.js?v=20260307','wallet-router.js?v=20261104_v2482',
             'lightning-prompt.js?v=20260307','irl-sync.js?v=20261128_v2744',
-            'meetup-builder.js?v=20260713','meetup-box.js?v=20261218_v2868','bitcoin-buddy.js?v=20261227_v2893',
-            'timechain-tv.js?v=20261224_v2889',
-            'learning-quests.js?v=20261226_v2892',
+            'meetup-builder.js?v=20260713','meetup-box.js?v=20261218_v2868','bitcoin-buddy.js?v=20261230_v2942',
+            'timechain-tv.js?v=20261230_v2902',
+            'learning-quests.js?v=20261230_v2946',
             'proof-of-walk.js?v=20260527_strava_comply','proof-of-play.js?v=20261119_v2682'
         ];
         function _injectScript(src) {
@@ -3444,22 +3482,22 @@
         }
         // Map hash prefixes → script files that must be loaded to render them
         var _hashScripts = {
-            'bitcoin-beats': ['beats-censor.js?v=20261022_v2322', 'beats.js?v=20261224_v2888', 'global-chat.js?v=20261231_v2951'],
-            'beats':         ['beats-censor.js?v=20261022_v2322', 'beats.js?v=20261224_v2888', 'global-chat.js?v=20261231_v2951'],
+            'bitcoin-beats': ['beats-censor.js?v=20261022_v2322', 'beats.js?v=20261230_v2902', 'global-chat.js?v=20261231_v2951'],
+            'beats':         ['beats-censor.js?v=20261022_v2322', 'beats.js?v=20261230_v2902', 'global-chat.js?v=20261231_v2951'],
             'chat':          ['beats-censor.js?v=20261022_v2322', 'global-chat.js?v=20261231_v2951'],
             'dms':           ['beats-censor.js?v=20261022_v2322', 'global-chat.js?v=20261231_v2951'],
             'irl-sync':      ['irl-sync.js?v=20261128_v2744'],
             'lightning':     ['lightning.js?v=20261128_v2744', 'lightning-tips.js?v=20261219_v2871'],
-            'pvp':           ['pvp.js?v=20261118_v2605'],
-            'proof-of-play': ['pvp.js?v=20261118_v2605', 'proof-of-play.js?v=20261119_v2682'],
+            'pvp':           ['pvp.js?v=20261230_v2902'],
+            'proof-of-play': ['pvp.js?v=20261230_v2902', 'proof-of-play.js?v=20261119_v2682'],
             'proof-of-walk': ['proof-of-walk.js?v=20260527_strava_comply'],
             'trails':        ['modules.js?v=20261106_v2512'],
-            'learning-quests': ['learning-quests.js?v=20261226_v2892'],
-            'quests':        ['quests.js?v=20261226_v2892'],
-            'questhub':      ['quests.js?v=20261226_v2892'],
-            'app':           ['quests.js?v=20261226_v2892'],
-            'timechain-tv':  ['timechain-tv.js?v=20261224_v2889'],
-            'tv':            ['timechain-tv.js?v=20261224_v2889'],
+            'learning-quests': ['learning-quests.js?v=20261230_v2946'],
+            'quests':        ['quests.js?v=20261230_v2946'],
+            'questhub':      ['quests.js?v=20261230_v2946'],
+            'app':           ['quests.js?v=20261230_v2946'],
+            'timechain-tv':  ['timechain-tv.js?v=20261230_v2902'],
+            'tv':            ['timechain-tv.js?v=20261230_v2902'],
             'cert':          ['shareable-certs.js?v=20261028_v2410']
         };
         var scripts = _hashScripts[hash];

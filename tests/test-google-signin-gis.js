@@ -109,10 +109,18 @@ test('manifest scope stays ./ and CSP allows the GIS button', function () {
     });
     // style-src does not already allow the accounts.google.com host, so the
     // path entry stays. A host source would match every path on that origin.
+    // /premium's policy is separate strings with no semicolons in the source,
+    // and it has no Google sign-in button, so that style-src stays tight.
+    const premiumStyle = "style-src 'self' 'unsafe-inline'";
+    assert.ok(worker.includes(premiumStyle), 'premium page style-src stays tight');
     [worker, hosting].forEach(function (text) {
         const styles = text.match(/style-src[^;]*/g) || [];
         assert.ok(styles.length >= 1);
         styles.forEach(function (style) {
+            if (style.indexOf(premiumStyle) === 0 && style.indexOf('gsi/style') === -1) {
+                assert.ok(style.indexOf('accounts.google.com') === -1, 'premium style-src has no Google host');
+                return;
+            }
             assert.ok(style.includes('https://accounts.google.com/gsi/style'));
             assert.ok(!/https:\/\/accounts\.google\.com(?!\/)/.test(style));
         });

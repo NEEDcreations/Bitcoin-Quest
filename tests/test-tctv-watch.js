@@ -414,9 +414,9 @@ test('the page heartbeats only while playing and visible, and does not write the
     assert.ok(html.includes('startTctvDailyWatch()'));
     assert.ok(html.includes('#em-quick-actions { display:grid; gap:8px; grid-template-columns: repeat(7, minmax(0, 1fr)); }'));
     assert.strictEqual(html.includes('.em-quick-actions {'), false);
-    assert.ok(html.includes('tctv-watch.js?v=20261209_v2829'));
+    assert.ok(html.includes('tctv-watch.js?v=20261230_v2902'));
     assert.ok(!html.includes('tctv-watch.js?v=20261203_v2791'));
-    assert.ok(html.includes('tctv-originals.js?v=20261209_v2804'));
+    assert.ok(html.includes('tctv-originals.js?v=20261230_ch22_r2'));
     assert.ok(html.includes('tctv-originals-player.js?v=20261128_v2744'));
     assert.ok(html.includes('tctv-chrome.js?v=20261220_v2873'));
     assert.ok(html.includes('tctv-drip.js?v=20261226_v2892'));

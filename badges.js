@@ -138,11 +138,11 @@ const BADGE_DEFS = [
     { id: 'producer_10', name: 'Discographer', emoji: '💿', desc: 'Uploaded 10 songs to Bitcoin Beats', check: () => parseInt(localStorage.getItem('btc_beats_uploads') || '0') >= 10, pts: 100 },
 
     // ---- PVP Badges ----
-    { id: 'pvp_first', name: 'First Blood', emoji: '🩸', desc: 'Won your first PVP battle', check: () => !!(typeof currentUser !== 'undefined' && currentUser && (currentUser.pvpWins || 0) >= 1), pts: 25 },
-    { id: 'pvp_5', name: 'Contender', emoji: '🥊', desc: 'Won 5 PVP battles', check: () => !!(typeof currentUser !== 'undefined' && currentUser && (currentUser.pvpWins || 0) >= 5), pts: 50 },
-    { id: 'pvp_25', name: 'Gladiator', emoji: '🏟️', desc: 'Won 25 PVP battles', check: () => !!(typeof currentUser !== 'undefined' && currentUser && (currentUser.pvpWins || 0) >= 25), pts: 100 },
-    { id: 'pvp_50', name: 'Champion', emoji: '🏆', desc: 'Won 50 PVP battles', check: () => !!(typeof currentUser !== 'undefined' && currentUser && (currentUser.pvpWins || 0) >= 50), pts: 200 },
-    { id: 'pvp_100', name: 'PVP Legend', emoji: '🥇', desc: 'Won 100 PVP battles', check: () => !!(typeof currentUser !== 'undefined' && currentUser && (currentUser.pvpWins || 0) >= 100), pts: 1000 },
+    { id: 'pvp_first', name: 'First Blood', emoji: '🩸', desc: 'Won your first PVP battle', check: () => !!(typeof currentUser !== 'undefined' && currentUser && ((typeof currentUser.pvpBadgeWins === 'number' ? currentUser.pvpBadgeWins : currentUser.pvpWins) || 0) >= 1), pts: 25 },
+    { id: 'pvp_5', name: 'Contender', emoji: '🥊', desc: 'Won 5 PVP battles', check: () => !!(typeof currentUser !== 'undefined' && currentUser && ((typeof currentUser.pvpBadgeWins === 'number' ? currentUser.pvpBadgeWins : currentUser.pvpWins) || 0) >= 5), pts: 50 },
+    { id: 'pvp_25', name: 'Gladiator', emoji: '🏟️', desc: 'Won 25 PVP battles', check: () => !!(typeof currentUser !== 'undefined' && currentUser && ((typeof currentUser.pvpBadgeWins === 'number' ? currentUser.pvpBadgeWins : currentUser.pvpWins) || 0) >= 25), pts: 100 },
+    { id: 'pvp_50', name: 'Champion', emoji: '🏆', desc: 'Won 50 PVP battles', check: () => !!(typeof currentUser !== 'undefined' && currentUser && ((typeof currentUser.pvpBadgeWins === 'number' ? currentUser.pvpBadgeWins : currentUser.pvpWins) || 0) >= 50), pts: 200 },
+    { id: 'pvp_100', name: 'PVP Legend', emoji: '🥇', desc: 'Won 100 PVP battles', check: () => !!(typeof currentUser !== 'undefined' && currentUser && ((typeof currentUser.pvpBadgeWins === 'number' ? currentUser.pvpBadgeWins : currentUser.pvpWins) || 0) >= 100), pts: 1000 },
 
     // ---- Forum Badges ----
     { id: 'forum_5', name: 'Voice of the People', emoji: '📣', desc: 'Made 5 forum posts', check: () => parseInt(localStorage.getItem('btc_forum_post_count') || '0') >= 5, pts: 25 },
@@ -437,11 +437,11 @@ const BADGE_DEFS = [
     { id: 'trail_revisit',   name: 'Back for More',   emoji: '🔁', desc: 'Retook a trail you already passed',      check: () => parseInt(localStorage.getItem('btc_trail_retakes') || '0') >= 1, pts: 30 },
 
     // ---- PVP: played count + win streak ----
-    { id: 'pvp_played_1',     name: 'Challenger',     emoji: '🥋', desc: 'Played your first PVP battle',           check: () => !!(typeof currentUser !== 'undefined' && currentUser && ((currentUser.pvpPlayed || ((currentUser.pvpWins || 0) + (currentUser.pvpLosses || 0))) >= 1)),  pts: 10 },
-    { id: 'pvp_played_10',    name: 'Battle Tested',   emoji: '🪖', desc: 'Played 10 PVP battles',                  check: () => !!(typeof currentUser !== 'undefined' && currentUser && ((currentUser.pvpPlayed || ((currentUser.pvpWins || 0) + (currentUser.pvpLosses || 0))) >= 10)), pts: 25 },
-    { id: 'pvp_played_50',    name: 'Battle Hardened', emoji: '⚔️', desc: 'Played 50 PVP battles',                  check: () => !!(typeof currentUser !== 'undefined' && currentUser && ((currentUser.pvpPlayed || ((currentUser.pvpWins || 0) + (currentUser.pvpLosses || 0))) >= 50)), pts: 75 },
-    { id: 'pvp_win_streak_3', name: 'Hot Streak',      emoji: '🔥', desc: 'Won 3 PVP battles in a row',              check: () => !!(typeof currentUser !== 'undefined' && currentUser && (currentUser.pvpBestStreak || 0) >= 3), pts: 75 },
-    { id: 'pvp_win_streak_5', name: 'Unstoppable',     emoji: '💥', desc: 'Won 5 PVP battles in a row',              check: () => !!(typeof currentUser !== 'undefined' && currentUser && (currentUser.pvpBestStreak || 0) >= 5), pts: 150 },
+    { id: 'pvp_played_1',     name: 'Challenger',     emoji: '🥋', desc: 'Played your first PVP battle',           check: () => !!(typeof currentUser !== 'undefined' && currentUser && ((currentUser.pvpPlayed || (((typeof currentUser.pvpBadgeWins === 'number' ? currentUser.pvpBadgeWins : currentUser.pvpWins) || 0) + (currentUser.pvpLosses || 0))) >= 1)),  pts: 10 },
+    { id: 'pvp_played_10',    name: 'Battle Tested',   emoji: '🪖', desc: 'Played 10 PVP battles',                  check: () => !!(typeof currentUser !== 'undefined' && currentUser && ((currentUser.pvpPlayed || (((typeof currentUser.pvpBadgeWins === 'number' ? currentUser.pvpBadgeWins : currentUser.pvpWins) || 0) + (currentUser.pvpLosses || 0))) >= 10)), pts: 25 },
+    { id: 'pvp_played_50',    name: 'Battle Hardened', emoji: '⚔️', desc: 'Played 50 PVP battles',                  check: () => !!(typeof currentUser !== 'undefined' && currentUser && ((currentUser.pvpPlayed || (((typeof currentUser.pvpBadgeWins === 'number' ? currentUser.pvpBadgeWins : currentUser.pvpWins) || 0) + (currentUser.pvpLosses || 0))) >= 50)), pts: 75 },
+    { id: 'pvp_win_streak_3', name: 'Hot Streak',      emoji: '🔥', desc: 'Won 3 PVP battles in a row',              check: () => !!(typeof currentUser !== 'undefined' && currentUser && ((typeof currentUser.pvpBadgeBestStreak === 'number' ? currentUser.pvpBadgeBestStreak : currentUser.pvpBestStreak) || 0) >= 3), pts: 75 },
+    { id: 'pvp_win_streak_5', name: 'Unstoppable',     emoji: '💥', desc: 'Won 5 PVP battles in a row',              check: () => !!(typeof currentUser !== 'undefined' && currentUser && ((typeof currentUser.pvpBadgeBestStreak === 'number' ? currentUser.pvpBadgeBestStreak : currentUser.pvpBestStreak) || 0) >= 5), pts: 150 },
 
     // ---- Music: play tiers + comments ----
     { id: 'beats_100_plays',  name: 'Music Lover',    emoji: '🎵', desc: 'Played 100 tracks on Bitcoin Beats',      check: () => parseInt(localStorage.getItem('btc_beats_play_count') || '0') >= 100, pts: 50 },
@@ -496,6 +496,9 @@ const BADGE_DEFS = [
     { id: 'combo_legend', name: 'Legend Mode',  emoji: '🏆', desc: 'Hit all 8 features in one session',        check: () => localStorage.getItem('btc_badge_earned_combo_legend') === '1', pts: 250 },
 
     // ---- Weekly Community Challenge ----
+    // Premium perks. Server-granted only; shown when visibleBadges has the id.
+    { id: 'premium_member', name: 'Premium', emoji: '⭐', desc: 'Bitcoin Quest Premium member', check: () => false, pts: 0 },
+    { id: 'premium_founders', name: "Founders'", emoji: '🏆', desc: "Founders' Lifetime member", check: () => false, pts: 0 },
     { id: 'weekly_hero',  name: 'Community Hero', emoji: '⚡', desc: 'Participated in a weekly community challenge', check: () => localStorage.getItem('btc_badge_earned_weekly_hero') === '1', pts: 100 },
 
     // ---- Badge Set Completion Bonuses (hidden until earned) ----

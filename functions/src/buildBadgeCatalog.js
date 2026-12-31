@@ -124,6 +124,10 @@ const extra = {
     plebtalk_10: { name: 'Regular Guest', emoji: '📣', desc: 'Joined 10 PlebTalk sessions', xp: 100, category: 'Community Voice' },
     plebtalk_50: { name: 'PlebTalk Host', emoji: '🎙️', desc: 'Joined 50 PlebTalk sessions', xp: 400, category: 'Community Voice' },
     onboarding_complete: { name: 'Welcome Aboard', emoji: '🧭', desc: 'Finished onboarding', xp: 100, category: 'Welcome Aboard' },
+    // Premium perks: single-tier, server-granted (awardBadge verified) from the
+    // Premium entitlement or the admin claim. Cosmetic: no XP, no Favor.
+    premium_member: { name: 'Premium', emoji: '⭐', desc: 'Bitcoin Quest Premium member', xp: 0, category: 'Premium' },
+    premium_founders: { name: "Founders'", emoji: '🏆', desc: "Founders' Lifetime member", xp: 0, category: 'Premium' },
     push_enabled: { name: 'Ring the Bell', emoji: '🔔', desc: 'Turned on push notifications', xp: 25, category: 'Welcome Aboard' },
     profile_complete: { name: 'Filled In', emoji: '🪪', desc: 'Added a username, bio, and country', xp: 25, category: 'Welcome Aboard' },
     sf_100000_hashes: { name: 'Hundred Thousand Hashes', emoji: '⛏️', desc: 'Contributed 100,000 Satoshi\'s Favor hashes', xp: 5000, category: 'Favor' },

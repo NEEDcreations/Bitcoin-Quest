@@ -3251,11 +3251,37 @@
           "order": "ASCENDING"
         }
       ]
+    },
+    {
+      "collectionGroup": "buddy_pool",
+      "queryScope": "COLLECTION",
+      "fields": [
+        {
+          "fieldPath": "goal",
+          "order": "ASCENDING"
+        },
+        {
+          "fieldPath": "joinedAt",
+          "order": "ASCENDING"
+        }
+      ]
     }
   ],
   "fieldOverrides": [
     {
       "collectionGroup": "seed_guard_windows",
+      "fieldPath": "expireAt",
+      "ttl": true,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "faction_chat_deleted",
+      "fieldPath": "expireAt",
+      "ttl": true,
+      "indexes": []
+    },
+    {
+      "collectionGroup": "guild_chat_deleted",
       "fieldPath": "expireAt",
       "ttl": true,
       "indexes": []

@@ -103,6 +103,19 @@ function isMinorOrClassroom(user, ent) {
     return false;
 }
 
+// Red Team #322 F-1: a card subscription counts as paid only once a card
+// invoice with amount_paid > 0 was recorded (firstPaidInvoiceAtMs). Founders
+// and prepaid (bitcoin) time need no card proof. Display mirror uses the same rule.
+function cardPaidProven(ent) {
+    const e = ent || {};
+    if (e.founders === true) return true;
+    if (Number(e.firstPaidInvoiceAtMs) > 0) return true;
+    const sub = Number(e.subscriptionUntilMs) || 0;
+    const pre = Number(e.prepaidUntilMs) || 0;
+    // No card subscription time at all, or prepaid time covers at least as long.
+    return sub <= 0 || pre >= sub;
+}
+
 // True only for paid Premium. Never throws.
 function isPaidPremium(ent, user, nowMs) {
     try {
@@ -112,6 +125,7 @@ function isPaidPremium(ent, user, nowMs) {
         if (inReferralWeek(ent, now)) return false;
         if (hasTrialOrReferralPlan(ent, user)) return false;
         if (isMinorOrClassroom(user, ent)) return false;
+        if (!cardPaidProven(ent)) return false;
         return true;
     } catch (e) {
         return false;
@@ -142,5 +156,6 @@ module.exports = {
     hasTrialOrReferralPlan,
     isMinorOrClassroom,
     isPaidPremium,
+    cardPaidProven,
     unlimitedLifetimeInTx,
 };
