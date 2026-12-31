@@ -4788,6 +4788,9 @@ exports.dailySpin = functionsV1.https.onCall(async (data, context) => {
     const uid = context.auth.uid;
     const today = new Date().toISOString().split('T')[0];
     const userRef = db.collection('users').doc(uid);
+    // Saved result of today's counted spin. Server-only path (no client rule).
+    const spinResultRef = userRef.collection('spin_results').doc('latest');
+    const replayOnly = !!(data && data.replayOnly === true);
 
     // Spin outcomes with weights (server-determined)
     const outcomes = [
@@ -4841,7 +4844,16 @@ exports.dailySpin = functionsV1.https.onCall(async (data, context) => {
         const userData = userDoc.data();
         // Allow if server granted a bonus spin (flag set atomically by useBonusSpin CF)
         const isBonusSpin = !!userData.bonusSpinGranted;
-        if (userData.lastSpinDate === today && !isBonusSpin) {
+        if (replayOnly || (userData.lastSpinDate === today && !isBonusSpin)) {
+            // Today's spin is already settled. Return the same result; write and award nothing.
+            if (userData.lastSpinDate === today) {
+                const savedSpinDoc = await tx.get(spinResultRef);
+                const saved = savedSpinDoc.exists ? savedSpinDoc.data() : null;
+                if (saved && saved.day === today && saved.reward && Number.isInteger(saved.reward.rewardIndex)) {
+                    return Object.assign({}, saved.reward, { replay: true });
+                }
+            }
+            if (replayOnly) throw new functionsV1.https.HttpsError('not-found', 'No saved spin today');
             throw new functionsV1.https.HttpsError('already-exists', 'Already spun today');
         }
 
@@ -4983,7 +4995,7 @@ exports.dailySpin = functionsV1.https.onCall(async (data, context) => {
                 } : null,
             } : null);
 
-        return {
+        const spinResult = {
             rewardIndex,
             label: reward.label,
             pts: totalPts,
@@ -4998,7 +5010,20 @@ exports.dailySpin = functionsV1.https.onCall(async (data, context) => {
             breakthrough: breakthroughPayload,
             forcedTopTier: !!(breakthroughPlan && breakthroughPlan.completes),
         };
+        if (!isBonusSpin) {
+            tx.set(spinResultRef, {
+                day: today,
+                reward: JSON.parse(JSON.stringify(spinResult)),
+                savedAt: admin.firestore.FieldValue.serverTimestamp(),
+            });
+        }
+        return spinResult;
     });
+
+    // A replay already ran its badges and awards on the original spin.
+    if (result && result.replay === true) {
+        return { success: true, replay: true, reward: result };
+    }
 
     try {
         const spinIds = result.countedDay ? familyFor('spinDays').concat(familyFor('spinStreak')) : [];

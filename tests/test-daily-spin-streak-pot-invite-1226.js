@@ -166,12 +166,12 @@ test('applySpinResponse folds the server streak in; bonus spins do not', () => {
 test('Daily Spin modal has the streak line and the already-counted state', () => {
     const app = read('app.js');
     assert.ok(app.includes('id="spinStreakLine"'));
-    assert.ok(app.includes('function showSpinAlreadyCounted()'));
+    assert.ok(app.includes('function showSpinAlreadyCounted('));
     assert.ok(app.includes('Your spin already counted today'));
     assert.ok(!app.includes("showToast('🎡 You already spun today! Come back tomorrow!');\n                } else"));
     const bundle = read('bundle.min.js');
     assert.ok(bundle.includes('Your spin already counted today'));
-    assert.ok(read('bundle.src.js').includes('function showSpinAlreadyCounted()'));
+    assert.ok(read('bundle.src.js').includes('function showSpinAlreadyCounted('));
 });
 
 test('TCTV pot info explains the rate and has an Invite friends button', () => {

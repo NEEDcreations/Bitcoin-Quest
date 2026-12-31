@@ -1597,10 +1597,10 @@
 
         // Today's counted spin, read back from the server copy. No reward is
         // granted or mirrored here; this only shows what already happened.
-        function showSpinAlreadyCounted() {
+        function showSpinAlreadyCounted(savedReward) {
             var btn = document.getElementById('spinBtn');
             var out = document.getElementById('spinResult');
-            if (btn) btn.style.display = 'none';
+            if (btn) { btn.style.display = 'none'; btn.disabled = true; }
             var utcDay = new Date().toISOString().split('T')[0];
             try { localStorage.setItem('btc_last_spin_date', _spinDayKey()); } catch (e) {}
             if (typeof currentUser !== 'undefined' && currentUser) currentUser.lastSpinDate = utcDay;
@@ -1617,6 +1617,49 @@
             render('');
             var countedClose = document.getElementById('spinCountedClose');
             if (countedClose) countedClose.onclick = function() { _closeSpinModal(); };
+            var replayUid = auth && auth.currentUser ? auth.currentUser.uid : '';
+            var replayDetail = out ? out.querySelector('#spinCountedDetail') : null;
+            function replayIsCurrent() {
+                return !!replayDetail && document.getElementById('spinModal') === modal &&
+                    out.querySelector('#spinCountedDetail') === replayDetail &&
+                    !!(auth && auth.currentUser && auth.currentUser.uid === replayUid);
+            }
+            // Display only. The server already added this reward to the account.
+            function renderSavedSpin(saved) {
+                if (!saved || !replayIsCurrent()) return;
+                var text = '';
+                if (saved.rare) text = '💎 RARE DROP! ' + (saved.rareLabel || 'Rare drop');
+                else if (saved.closet) text = '👔 Closet drop!' + (saved.pts > 0 ? ' +' + saved.pts + ' XP' : '');
+                else if (saved.freezes > 0) text = '🧊 Streak freeze x' + saved.freezes;
+                else if (saved.tickets > 0 && !(saved.pts > 0)) text = '🎫 ' + saved.tickets + ' Orange Ticket' + (saved.tickets > 1 ? 's' : '');
+                else if (saved.pts > 0) text = '⭐ ' + saved.pts + ' XP' + (saved.doubled ? ' (2×)' : '') + (saved.tickets > 0 ? ' +' + saved.tickets + ' ticket' + (saved.tickets > 1 ? 's' : '') : '');
+                else text = String(saved.label || 'Spin complete');
+                replayDetail.textContent = 'Today’s spin landed on: ' + text + '. It is already in your account.';
+                replayDetail.setAttribute('data-spin-exact', '1');
+                try {
+                    if (typeof db !== 'undefined') {
+                        db.collection('users').doc(replayUid).get().then(function(snap) {
+                            if (!snap || !snap.exists || !auth.currentUser || auth.currentUser.uid !== replayUid) return;
+                            if (typeof currentUser === 'undefined' || !currentUser) return;
+                            var profile = snap.data() || {};
+                            ['points', 'orangeTickets', 'streakFreezes'].forEach(function(key) {
+                                if (typeof profile[key] === 'number' && isFinite(profile[key])) currentUser[key] = profile[key];
+                            });
+                            if (typeof updateRankUI === 'function') updateRankUI();
+                        }).catch(function() {});
+                    }
+                } catch (e) {}
+            }
+            try {
+                if (savedReward) {
+                    renderSavedSpin(savedReward);
+                } else if (replayUid && typeof firebase !== 'undefined' && firebase.functions) {
+                    Promise.resolve(firebase.functions().httpsCallable('dailySpin')({ replayOnly: true })).then(function(res) {
+                        var d = res && res.data;
+                        if (d && d.replay === true) renderSavedSpin(d.reward);
+                    }).catch(function() {});
+                }
+            } catch (eReplay) {}
             try {
                 var uid = auth && auth.currentUser ? auth.currentUser.uid : '';
                 if (!uid || typeof db === 'undefined') return;
@@ -1626,8 +1669,9 @@
                     var d = snap.data() || {};
                     var msg = String(d.message || '').replace(/\s+/g, ' ').trim();
                     if (!msg) return;
-                    var el = document.getElementById('spinCountedDetail');
-                    if (el) el.textContent = 'Today\u2019s reward: ' + msg + '.';
+                    if (replayIsCurrent() && !replayDetail.getAttribute('data-spin-exact')) {
+                        replayDetail.textContent = 'Today’s reward: ' + msg + '.';
+                    }
                 }).catch(function() {});
             } catch (e) {}
         }
@@ -1740,8 +1784,9 @@
                 }
             }
 
+            var spinReplayed = false;
             function animate() {
-                if (!document.getElementById('spinModal')) return;
+                if (spinReplayed || !document.getElementById('spinModal')) return;
                 var now = Date.now();
                 clock.step(spinState, now);
                 var tickFrame = Math.floor(spinState.angle / segmentAngle);
@@ -1811,6 +1856,15 @@
             serverSpinPromise.then(function(result) {
                 var data = result && result.data;
                 var reward = data && data.reward;
+                if (data && (data.replay === true || (reward && reward.replay === true))) {
+                    spinReplayed = true;
+                    clearTimeout(spinTimeout);
+                    if (document.getElementById('spinModal') === modal) {
+                        if (reward) showSpinAlreadyCounted(reward);
+                        else showSpinAlreadyCounted();
+                    }
+                    return;
+                }
                 var idx = null;
                 if (reward && typeof reward.rewardIndex === 'number' && isFinite(reward.rewardIndex)) idx = reward.rewardIndex;
                 else if (data && typeof data.rewardIndex === 'number' && isFinite(data.rewardIndex)) idx = data.rewardIndex;
@@ -1868,6 +1922,10 @@
 
             function showSpinReward(reward, selectedIndex) {
                 reward = reward || {};
+                if (reward.replay === true) {
+                    if (document.getElementById('spinModal') === modal) showSpinAlreadyCounted(reward);
+                    return;
+                }
                 var rewardText = '';
                 var emoji = '🎡';
                 if (reward.rare) {
