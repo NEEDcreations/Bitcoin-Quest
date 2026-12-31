@@ -561,6 +561,34 @@ function _djNowPlayingSlotHtml() {
         '</div>';
 }
 
+// Speed (Dec 31): audio rooms code loads only when the chat view is drawn,
+// not for every visitor at startup. Bump this ?v= with audio-rooms.js.
+var BQ_AUDIO_ROOMS_SRC = 'audio-rooms.js?v=20261231_v2950';
+var BQ_AUDIO_ROOMS_UI_SRC = 'audio-rooms-ui.js?v=20261231_v2950';
+var _bqAudioRoomsCallbacks = [];
+function _bqAudioRoomsLoad(done) {
+    if (window.bqAudioRooms) { if (done) done(null); return; }
+    if (done) _bqAudioRoomsCallbacks.push(done);
+    if (document.querySelector('script[data-bq-audio-rooms]')) return;
+    var s = document.createElement('script');
+    s.src = BQ_AUDIO_ROOMS_SRC; s.async = true; s.setAttribute('data-bq-audio-rooms', '1');
+    function finishLoad(err) {
+        var callbacks = _bqAudioRoomsCallbacks;
+        _bqAudioRoomsCallbacks = [];
+        if (err) s.remove();
+        callbacks.forEach(function (cb) { cb(err || null); });
+    }
+    s.onload = function () { finishLoad(window.bqAudioRooms ? null : new Error('load')); };
+    s.onerror = function () { finishLoad(new Error('load')); };
+    document.body.appendChild(s);
+}
+// Chat draw shows metadata only. Audio code loads when the player opens Live.
+function _bqAudioRoomsOnChatShown(which) {
+    try {
+        if (window.bqAudioChatEntry) window.bqAudioChatEntry.mount(which || 'hub');
+    } catch (e) {}
+}
+
 function renderGlobalChat() {
     var content = document.getElementById('chatContent');
     if (!content) return;
@@ -630,6 +658,8 @@ function renderGlobalChat() {
     startChatListener();
     _gcSubscribeTyping();
     if (window._bqOnlineAgg && window._bqOnlineAgg.fresh) updateOnlineCount(window._bqOnlineAgg.count);
+    // Speed (Dec 31): load or refresh audio rooms only now that chat is on screen.
+    _bqAudioRoomsOnChatShown();
 }
 
 function startChatListener() {
@@ -2263,7 +2293,7 @@ function bindChatChildKeys() {
 }
 
 // Portaled chat controls sit outside #chatOverlay. A tap on them is still "inside" chat.
-var CHAT_SURFACE = '#chatOverlay, #chatOverlayBtn, #bnavChat, #gifPicker, #gcEmojiPicker, #reactPicker, #djTrackPicker, #annReactPicker, #chatImageLightbox, #chatImagePreview, #_gcBadgeTip, #profilePicViewer, ' + CHAT_CHILD_IDS.map(function (id) { return '#' + id; }).join(', ');
+var CHAT_SURFACE = '#bqAudioRoomPanel, #bqAudioMiniBar, #bqAudioChatNotice, #bqAudioTeaser, ' + '#chatOverlay, #chatOverlayBtn, #bnavChat, #gifPicker, #gcEmojiPicker, #reactPicker, #djTrackPicker, #annReactPicker, #chatImageLightbox, #chatImagePreview, #_gcBadgeTip, #profilePicViewer, ' + CHAT_CHILD_IDS.map(function (id) { return '#' + id; }).join(', ');
 var CHAT_SCROLLER = '#globalChatMessages, #overlayAnnouncementsBody, #overlayDMsBody, #chatAutocomplete, #gifResults, #emojiGrid';
 
 function chatSurfaceHit(node) {
@@ -6255,6 +6285,427 @@ window.isNachoFavorAnnouncement = isNachoFavorAnnouncement;
 window.createStartHashingButton = createStartHashingButton;
 window.attachFavorHashCtas = attachFavorHashCtas;
 window.openFavorHashingScreen = openFavorHashingScreen;
+// Audio rooms entry: metadata only. Audio code loads through Speed's loader
+// only after the player opens Live, starts a room, or joins.
+(function () {
+    var status = null, owner = null, count = null, checkedAt = 0;
+    var pending = null, loading = null, seq = 0, authBound = false;
+    var featured = null, allowCard = false, dismissedCard = false, hostSurface = null;
+    var LIVE = '__bq_audio_live';
+
+    function user() {
+        return window.firebase && firebase.auth ? firebase.auth().currentUser : null;
+    }
+    function uidNow() { var u = user(); return u ? u.uid : null; }
+    function call(name) {
+        return firebase.functions().httpsCallable(name)({}).then(function (r) { return r && r.data; });
+    }
+    function restricted() {
+        // Additional display-only hiding; access is enforced by the server.
+        var c = typeof currentUser !== 'undefined' && currentUser ? currentUser : null;
+        if (!c) return false;
+        var flags = ['classroom', 'isClassroom', 'classroomMode', 'familySeat', 'classroomSeat', 'minorSeat',
+            'isMinor', 'under13', 'kids', 'isKids', 'kidsMode', 'ageUnder18', 'teen', 'isTeen', 'minor'];
+        for (var i = 0; i < flags.length; i++) if (c[flags[i]] === true) return true;
+        var label = String(c.accountType || c.planType || c.plan || c.role || c.mode || '').toLowerCase();
+        return ['classroom', 'student', 'school', 'family-classroom', 'family-child', 'kids', 'kid', 'child', 'minor'].indexOf(label) !== -1;
+    }
+    function visible(s) {
+        if (!s || s.enabled !== true || restricted()) return false;
+        if (!user()) return s.enabled === true && s.eligible !== true;
+        return s.eligible === true || s.reason === 'premium_required';
+    }
+    function make(tag, attrs, text) {
+        var e = document.createElement(tag);
+        Object.keys(attrs || {}).forEach(function (k) { e.setAttribute(k, attrs[k]); });
+        if (text != null) e.textContent = text;
+        return e;
+    }
+    function label() {
+        return '🎙️ Live' + (typeof count === 'number' ? ' · ' + count + (count === 1 ? ' room' : ' rooms') : '');
+    }
+    function overlayOpen() {
+        var o = document.getElementById('chatOverlay');
+        return !!(o && window._chatOverlayOpen);
+    }
+    function surface() {
+        if (overlayOpen()) {
+            var body = document.getElementById('chatOverlayBody');
+            return body ? { root: document.getElementById('chatOverlay'), body: body, active: _overlayTab === 'global' } : null;
+        }
+        var hub = document.getElementById('chatContent');
+        if (hub && hostSurface === 'hub' && (hub.querySelector('#globalChatMessages') || hub.querySelector('#gcFactionPane'))) {
+            return { root: hub, body: hub, active: true, hub: true };
+        }
+        return null;
+    }
+    function syncUser() {
+        var uid = uidNow();
+        if (uid !== owner) {
+            var old = owner;
+            owner = uid; status = null; count = null; featured = null; checkedAt = 0; pending = null; seq++;
+            if (old && window.bqAudioRoomUI) window.bqAudioRoomUI.accountChanged(old);
+            remove();
+        }
+        if (!authBound && window.firebase && firebase.auth && firebase.auth().onAuthStateChanged) {
+            authBound = true;
+            firebase.auth().onAuthStateChanged(function () {
+                var before = owner, had = status;
+                syncUser();
+                if ((before !== owner || !had) && surface()) mount();
+            });
+        }
+    }
+    function remove() {
+        ['bqAudioChatEntry', 'bqAudioChatOption', 'bqAudioEntryCard', 'bqAudioChatNotice'].forEach(function (id) {
+            var n = document.getElementById(id);
+            if (n && (id !== 'bqAudioChatNotice' || !visible(status))) n.remove();
+        });
+    }
+    function setStatus(s) {
+        status = s || null;
+        checkedAt = Date.now();
+        if (!status || !status.eligible) { count = null; featured = null; }
+        update();
+        if (!visible(status) && window.bqAudioRoomUI) window.bqAudioRoomUI.unavailable(status);
+    }
+    function setRooms(list) {
+        list = list || [];
+        featured = list[0] || null;
+        count = list.length;
+        update();
+    }
+    var PUBLIC_STATUS_KEY = 'bqAudioStatusV1';
+    var PUBLIC_STATUS_TTL = 5 * 60 * 1000;
+
+    // Only the signed-out public on/off answer is stored. Never store a
+    // signed-in player's status in browser storage.
+    function loadStatus(uid) {
+        if (uid) return call('audioRoomStatus');
+        try {
+            var cached = JSON.parse(window.sessionStorage.getItem(PUBLIC_STATUS_KEY));
+            var age = cached && Date.now() - cached.at;
+            if (cached && typeof cached.enabled === 'boolean' && typeof cached.at === 'number' &&
+                age >= 0 && age < PUBLIC_STATUS_TTL) {
+                return Promise.resolve({ enabled: cached.enabled });
+            }
+        } catch (e) {}
+        return call('audioRoomStatus').then(function (s) {
+            if (!uidNow() && s && typeof s.enabled === 'boolean' && !Object.prototype.hasOwnProperty.call(s, 'eligible')) {
+                try {
+                    window.sessionStorage.setItem(PUBLIC_STATUS_KEY, JSON.stringify({ enabled: s.enabled, at: Date.now() }));
+                } catch (e) {}
+            }
+            return s;
+        });
+    }
+
+    function refresh(force) {
+        syncUser();
+        if (!window.firebase || !firebase.auth || !firebase.functions) { remove(); return Promise.resolve(null); }
+        if (pending) return pending;
+        if (!force && checkedAt && Date.now() - checkedAt < 30000) {
+            update();
+            return Promise.resolve(status);
+        }
+        var mine = ++seq, uid = uidNow();
+        var p = loadStatus(uid).then(function (s) {
+            if (mine !== seq || uidNow() !== uid) return null;
+            setStatus(s);
+            if (s && s.enabled && s.eligible && !restricted()) {
+                return call('audioRoomList').then(function (r) {
+                    if (mine === seq) setRooms((r && r.rooms) || []);
+                    return s;
+                }).catch(function () {
+                    if (mine === seq) { count = null; featured = null; update(); }
+                    return s;
+                });
+            }
+            return s;
+        }).catch(function () {
+            if (mine === seq) {
+                if (!(window.bqAudioRooms && window.bqAudioRooms._state.roomId)) {
+                    setStatus(null);
+                    // Avoid repeating calls on every redraw while signed out and
+                    // the server does not yet offer a public status.
+                    checkedAt = Date.now();
+                } else checkedAt = 0;
+            }
+            return null;
+        }).then(function (s) {
+            if (pending === p) pending = null;
+            return s;
+        });
+        pending = p;
+        return p;
+    }
+    function channelInfo() {
+        var sel = document.getElementById('gcChannelSelect');
+        if (!sel || sel.value === 'global' || !sel.selectedOptions || !sel.selectedOptions[0]) return '';
+        return (sel.selectedOptions[0].textContent || '').replace(/^[^A-Za-z0-9]+/, '').trim();
+    }
+    function addOption(sel, parent) {
+        var opt = make('option', { id: 'bqAudioChatOption', value: LIVE }, label());
+        sel.appendChild(opt);
+        var previous = sel.value;
+        parent.addEventListener('change', function (e) {
+            if (e.target !== sel) return;
+            if (sel.value === LIVE) {
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                sel.value = previous || 'global';
+                open();
+            } else previous = sel.value;
+        }, true);
+    }
+    function cardButton(text, primary, action) {
+        var b = make('button', { type: 'button', 'class': 'btn stack' + (primary ? ' primary' : '') });
+        b.appendChild(make('span', {}, text));
+        if (status.eligible && status.premiumRequired === false) b.appendChild(make('small', {}, 'Free until Jan 3'));
+        b.addEventListener('click', action);
+        return b;
+    }
+    function drawCard(bar) {
+        var c = document.getElementById('bqAudioEntryCard');
+        if (!user() || dismissedCard) { if (c) c.remove(); return; }
+        if (!c) {
+            // Don't push messages down after the initial render.
+            if (!allowCard || !bar.parentNode) return;
+            c = make('div', { id: 'bqAudioEntryCard', 'class': 'entry bq-audio-ui' });
+            bar.parentNode.insertBefore(c, bar.nextSibling);
+        }
+        var inRoom = !!(window.bqAudioRooms && window.bqAudioRooms._state.roomId);
+        c.hidden = inRoom;
+        var sig = JSON.stringify([featured, status.eligible, status.premiumRequired, owner]);
+        if (c.getAttribute('data-sig') === sig) return;
+        c.setAttribute('data-sig', sig);
+        c.textContent = '';
+        var top = make('div', { 'class': 'entrytop' });
+        top.appendChild(make('span', { 'class': 'emojiIcon', 'aria-hidden': 'true' }, '🎙️'));
+        var words = make('div', { 'class': 'grow' });
+        words.appendChild(make('h2', { 'class': 'notranslate', translate: 'no' },
+            !status.eligible ? 'Talk Bitcoin out loud' : featured ? featured.title : 'Live audio rooms'));
+        words.appendChild(make('p', { 'class': 'muted small notranslate', translate: 'no' },
+            !status.eligible ? 'Live audio rooms are part of Premium.' :
+            featured ? 'Hosted by ' + (featured.hostName || 'Player') + ' · 18+ · Not recorded' :
+            'No rooms are live right now.'));
+        top.appendChild(words);
+        var hide = make('button', { type: 'button', 'class': 'btn ghost icon', 'aria-label': 'Hide audio room card' }, '×');
+        hide.addEventListener('click', function () { dismissedCard = true; c.remove(); });
+        top.appendChild(hide);
+        c.appendChild(top);
+        var acts = make('div', { 'class': 'entryactions' });
+        if (!status.eligible) acts.appendChild(cardButton('See Premium', true, function () { open(); }));
+        else {
+            if (featured) {
+                var id = featured.roomId;
+                acts.appendChild(cardButton('Join and listen', true, function () { open(id); }));
+            } else acts.appendChild(cardButton('See live rooms', true, function () { open(); }));
+            acts.appendChild(cardButton('Start a room', false, function () { open(null, true); }));
+        }
+        c.appendChild(acts);
+    }
+    function update() {
+        var sf = surface();
+        if (!sf || uidNow() !== owner || !visible(status) || !sf.active) {
+            remove();
+            if (window.bqAudioRoomUI) window.bqAudioRoomUI.chatChanged();
+            return;
+        }
+        var body = sf.body;
+        var row = document.getElementById('bqAudioChatEntry');
+        if (row && !body.contains(row)) { remove(); row = null; }
+        if (!row) {
+            css();
+            var pill = make('button', { type: 'button', id: 'bqAudioLiveBtn', 'class': 'livepill', 'aria-haspopup': 'dialog' });
+            pill.addEventListener('click', function () { open(); });
+            var sel = body.querySelector('#gcChannelSelect');
+            if (sel && sel.parentNode) {
+                row = make('span', { id: 'bqAudioChatEntry', 'class': 'bqac-entry bq-audio-ui' });
+                row.appendChild(pill);
+                sel.parentNode.classList.add('bq-audio-channel');
+                sel.parentNode.appendChild(row);
+                addOption(sel, sel.parentNode);
+            } else {
+                row = make('div', { id: 'bqAudioChatEntry', 'class': 'channel bq-audio-ui' });
+                var lab = make('label', { for: 'bqAudioChannelSelect' }, 'Channel');
+                var own = make('select', { id: 'bqAudioChannelSelect', 'aria-label': 'Chat channel' });
+                own.appendChild(make('option', { value: 'global' }, '🌍 Global'));
+                var wrap = make('div', { 'class': 'selectwrap' });
+                wrap.appendChild(own);
+                row.appendChild(lab); row.appendChild(wrap); row.appendChild(pill);
+                addOption(own, row);
+                body.insertBefore(row, sf.hub ? body.firstChild : (body.firstChild ? body.firstChild.nextSibling : null));
+            }
+        }
+        var b = document.getElementById('bqAudioLiveBtn');
+        var first = typeof count === 'number' ? 'Live · ' + count + (count === 1 ? ' room' : ' rooms') : 'Live';
+        var second = !user() ? 'Sign in to listen' : !status.eligible ? 'With Premium' :
+            featured ? Math.max(0, (featured.participantCount || 0) - (featured.speakerCount || 0)) + ' listening' : 'Start a room';
+        if (b.getAttribute('data-label') !== first + '|' + second) {
+            b.setAttribute('data-label', first + '|' + second);
+            b.textContent = '';
+            b.appendChild(make('span', { 'aria-hidden': 'true' }, '🎙️'));
+            var texts = make('span');
+            texts.appendChild(make('b', {}, first));
+            texts.appendChild(make('small', {}, second));
+            b.appendChild(texts);
+        }
+        b.setAttribute('aria-label', 'Live audio rooms. ' + first + '. ' + second);
+        var o = document.getElementById('bqAudioChatOption');
+        if (o) o.textContent = label();
+        drawCard(row.parentNode === body ? row : row.parentNode);
+        if (window.bqAudioRoomUI) window.bqAudioRoomUI.chatChanged();
+    }
+    function css() {
+        if (document.getElementById('bqAudioChatEntryCss')) return;
+        var st = document.createElement('style');
+        st.id = 'bqAudioChatEntryCss';
+        st.textContent = "\n.bqac-entry{flex:none;display:inline-flex}\n.bq-audio-ui.channel{display:flex;align-items:center;gap:6px;padding:5px 10px;flex:none;border-bottom:1px solid var(--border,#1e293b);background:var(--bg,#020617)}\n.bq-audio-ui.channel>label{font-size:12px;font-weight:700;color:var(--text-dim,#94a3b8)}\n.bq-audio-ui .selectwrap{flex:1;min-width:0}\n.bq-audio-ui.channel select{width:100%;height:44px;padding:0 9px;border-radius:10px;background:var(--bg,#020617);color:var(--text,#e2e8f0);border:1px solid var(--border,#334155);font:inherit;font-size:13px}\n.bq-audio-ui .livepill{display:flex;align-items:center;gap:6px;min-height:48px;flex:none;border:1px solid var(--blue);background:var(--bluebg);color:var(--head);border-radius:14px;padding:3px 9px;text-align:left;line-height:1.15;font-family:inherit;cursor:pointer}\n.bq-audio-ui .livepill b{display:block;font-size:13px;white-space:nowrap}\n.bq-audio-ui .livepill small{display:block;font-size:12px;color:var(--text);white-space:nowrap}\n.bq-audio-ui.entry{margin:8px 10px 0;padding:10px;border:1px solid var(--border,#334155);border-radius:14px;background:var(--side);flex:none}\n.bq-audio-ui[hidden]{display:none!important}\n.bq-audio-ui .entrytop{display:flex;align-items:center;gap:8px;margin-bottom:8px}\n.bq-audio-ui.entry h2{font-size:15px;margin:0;color:var(--head);overflow-wrap:anywhere}\n.bq-audio-ui .entryactions{display:flex;gap:8px}.bq-audio-ui .entryactions>.primary{flex:1.45}.bq-audio-ui .entryactions>.btn{flex:1;padding-left:6px;padding-right:6px}\n.bq-audio-ui .btn{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:44px;min-width:44px;padding:7px 12px;border-radius:12px;border:1px solid var(--border,#334155);background:var(--side);color:var(--text);font-family:inherit;font-size:14px;font-weight:700;line-height:1.15;text-align:center;cursor:pointer}\n.bq-audio-ui .btn.primary{background:#f7931a;border-color:#f7931a;color:#1a1208}\n.bq-audio-ui .btn.ghost{background:transparent;border-color:transparent}\n.bq-audio-ui .btn.icon{padding:0;width:44px;height:44px;flex:none}\n.bq-audio-ui .btn.stack{flex-direction:column;gap:1px;padding:5px 10px}\n.bq-audio-ui .btn.stack small{font-size:12px;font-weight:600}\n.bq-audio-ui .btn.full{width:100%}\n.bq-audio-ui .grow{flex:1;min-width:0}.bq-audio-ui .muted{color:var(--muted)}.bq-audio-ui .small{font-size:12px;line-height:1.35}.bq-audio-ui p{margin:0}\n.bq-audio-ui .emojiIcon{width:38px;height:38px;border-radius:12px;background:var(--bluebg);display:grid;place-items:center;flex:none;font-size:22px}\n.bq-audio-ui.statusline{display:flex;align-items:center;gap:8px;padding:8px 10px;background:var(--side);font-size:13px;flex:none}\n.bq-audio-ui.scrim{position:absolute;inset:0;background:rgba(2,6,23,.68);z-index:250002;display:flex;align-items:flex-end}\n.bq-audio-ui.scrim.bq-audio-fixed{position:fixed}\n.bq-audio-ui .sheet{width:100%;max-height:94%;overflow:auto;background:var(--side);border-radius:20px 20px 0 0;padding:12px;display:flex;flex-direction:column;gap:8px}\n.bq-audio-ui .sheet h2{margin:0;color:var(--head);font-size:19px}\n.bq-audio-ui{--side:var(--bg-side,#0f172a);--head:var(--heading,#fff);--muted:var(--text-dim,#94a3b8);--blue:#7dd3fc;--bluebg:#102d4b}\n[data-theme=\"light\"] .bq-audio-ui{--blue:#075985;--bluebg:#e0f2fe}\n.bq-audio-ui :focus-visible{outline:3px solid var(--link,#38bdf8);outline-offset:2px}\n@media(min-width:901px){.bq-audio-ui.scrim{align-items:center;justify-content:center}.bq-audio-ui .sheet{width:min(520px,calc(100% - 40px));border-radius:20px}}\n";
+        document.head.appendChild(st);
+    }
+    function script(src) {
+        return new Promise(function (resolve, reject) {
+            var s = document.createElement('script');
+            s.src = src; s.async = false;
+            s.onload = function () { resolve(); };
+            s.onerror = function () { s.remove(); reject(new Error('load')); };
+            document.body.appendChild(s);
+        });
+    }
+    function load() {
+        if (window.bqAudioRooms && window.bqAudioRoomUI) return Promise.resolve();
+        if (loading) return loading;
+        loading = new Promise(function (resolve, reject) {
+            if (window.bqAudioRooms) { resolve(); return; }
+            _bqAudioRoomsLoad(function (err) { if (err) reject(err); else resolve(); });
+        }).then(function () {
+            if (!window.bqAudioRoomUI) return script(BQ_AUDIO_ROOMS_UI_SRC);
+        }).then(function () {
+            if (!window.bqAudioRooms || !window.bqAudioRooms.ui || !window.bqAudioRoomUI) throw new Error('load');
+        });
+        loading.then(function () { loading = null; }, function () { loading = null; });
+        return loading;
+    }
+    function notice(text, retry, retryArgs) {
+        var sf = surface();
+        var n = document.getElementById('bqAudioChatNotice');
+        if (!text) { if (n) n.remove(); return; }
+        if (!sf) return;
+        if (!n) {
+            n = make('div', { id: 'bqAudioChatNotice', 'class': 'statusline bq-audio-ui', role: 'status' });
+            sf.body.insertBefore(n, sf.body.firstChild ? sf.body.firstChild.nextSibling : null);
+        }
+        n.textContent = text;
+        if (retry) {
+            var b = make('button', { type: 'button', 'class': 'btn' }, 'Retry');
+            b.onclick = function () { open.apply(null, retryArgs || []); };
+            n.appendChild(b);
+        }
+    }
+    function open(roomId, start) {
+        syncUser();
+        if (!visible(status)) return Promise.resolve();
+        var uid = uidNow();
+        if (!uid) {
+            // Generic teaser only; no room metadata or audio code for visitors.
+            showTeaser();
+            return Promise.resolve();
+        }
+        var args = [typeof roomId === 'string' ? roomId : null, start === true];
+        clearTimeout(open._slow);
+        notice('Opening live audio… You can keep chatting.');
+        open._slow = setTimeout(function () {
+            notice('Live audio is taking longer than usual.', true, args);
+        }, 8000);
+        return load().then(function () {
+            clearTimeout(open._slow);
+            notice('');
+            if (uidNow() !== uid || !visible(status)) return;
+            window.bqAudioRoomUI.openLive(args[0], args[1]);
+        }).catch(function () {
+            clearTimeout(open._slow);
+            if (uidNow() === uid) notice("Couldn't open live audio.", true, args);
+        });
+    }
+    function showTeaser() {
+        var sf = surface();
+        if (!sf) return;
+        var old = document.getElementById('bqAudioTeaser');
+        if (old) old.remove();
+        var wrap = make('div', { id: 'bqAudioTeaser', 'class': 'scrim bq-audio-ui' });
+        var sheet = make('div', { 'class': 'sheet', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Live audio rooms' });
+        sheet.appendChild(make('h2', {}, 'Come listen to the conversation'));
+        sheet.appendChild(make('p', {}, 'Join adults talking about Bitcoin. Listen first, then raise your hand if you’d like to speak. Audio rooms are for ages 18+.'));
+        var sign = make('button', { type: 'button', 'class': 'btn primary full' }, 'Sign in to listen');
+        var back = make('button', { type: 'button', 'class': 'btn full' }, 'Keep reading chat');
+        function close() {
+            wrap.remove();
+            var pill = document.getElementById('bqAudioLiveBtn');
+            if (pill) pill.focus();
+        }
+        sign.addEventListener('click', function () {
+            close();
+            if (typeof window.showSignInOnly === 'function') window.showSignInOnly();
+        });
+        back.addEventListener('click', close);
+        wrap.addEventListener('keydown', function (e) {
+            if (e.key === 'Escape') { e.stopPropagation(); close(); }
+            if (e.key === 'Tab') {
+                if (e.shiftKey && document.activeElement === sign) { e.preventDefault(); back.focus(); }
+                else if (!e.shiftKey && document.activeElement === back) { e.preventDefault(); sign.focus(); }
+            }
+            e.stopPropagation();
+        });
+        sheet.appendChild(sign); sheet.appendChild(back);
+        wrap.appendChild(sheet);
+        if (!sf.hub) sf.root.appendChild(wrap);
+        else { wrap.classList.add('bq-audio-fixed'); document.body.appendChild(wrap); }
+        sign.focus();
+    }
+    var watched = null;
+    var observers = typeof MutationObserver === 'function' ? new MutationObserver(function () {
+        if (window.bqAudioRoomUI) window.bqAudioRoomUI.chatChanged();
+    }) : null;
+    function mount(which) {
+        if (which === 'hub' || which === 'overlay') hostSurface = which;
+        syncUser();
+        var panel = document.getElementById('chatOverlay');
+        if (observers && panel && panel !== watched) {
+            observers.disconnect();
+            observers.observe(panel, { attributes: true, attributeFilter: ['class'] });
+            watched = panel;
+        }
+        if (!user()) {
+            var teaser = document.getElementById('bqAudioTeaser');
+            if (teaser && !visible(status)) teaser.remove();
+        }
+        // A cached answer lets the card appear with the chat's first render.
+        allowCard = !!status;
+        update();
+        allowCard = false;
+        return refresh(false).then(function (s) {
+            // Cache for the next time chat is drawn; don't insert a card late.
+            return s;
+        });
+    }
+    var _bqOriginalOverlayRender = renderOverlayChat;
+    renderOverlayChat = function () {
+        var result = _bqOriginalOverlayRender.apply(this, arguments);
+        if (window._chatOverlayOpen) _bqAudioRoomsOnChatShown('overlay');
+        return result;
+    };
+    window.bqAudioChatEntry = {
+        open: open, load: load, refresh: refresh, setStatus: setStatus, setRooms: setRooms,
+        mount: mount, surface: surface, overlayOpen: overlayOpen,
+        surfaceOverlay: function () { return overlayOpen() ? surface() : null; },
+        status: function () { return status; },
+        visible: visible, channelInfo: channelInfo,
+        setCount: function (n) { count = n; update(); }
+    };
+
+})();
+
 console.log('[CHAT] Global chat module loaded');
 }();
 

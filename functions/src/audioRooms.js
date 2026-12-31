@@ -638,6 +638,11 @@ function createAudioRoomHandlers(deps) {
     // ---------------------------------------------------------- status/list
 
     async function audioRoomStatus(data, context) {
+        // Signed-out visitors only learn whether to show the generic sign-in teaser.
+        if (!context || !context.auth) {
+            const publicCfg = await loadConfig();
+            return { enabled: publicCfg.enabled === true };
+        }
         const uid = requireAuth(context);
         const cfg = await loadConfig();
         const nowMs = nowFn();
@@ -657,6 +662,13 @@ function createAudioRoomHandlers(deps) {
         try {
             await gate(context, {});
             out.eligible = true;
+            out.limits = {
+                maxLiveRooms: cfg.maxLiveRooms,
+                maxSpeakers: cfg.maxSpeakers,
+                maxParticipantsPerRoom: cfg.maxParticipantsPerRoom,
+                maxRoomMinutes: cfg.maxRoomMinutes,
+                hostGraceSeconds: cfg.hostGraceSeconds
+            };
         } catch (e) {
             out.reason = (e && e.details && e.details.reason) || (e && e.code) || 'refused';
             if (e && e.code === 'unauthenticated') throw e;

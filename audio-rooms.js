@@ -6,6 +6,16 @@
     'use strict';
     if (window.bqAudioRooms) return;
 
+    // Optional chat UI (audio-rooms-ui.js). Without it, the original UI remains.
+    var ux = function (type, data) {
+        var ui = window.bqAudioRoomUI;
+        if (!ui) return false;
+        ui.event(type, data);
+        return true;
+    };
+    var uxJoin = null;
+    var uxStartingMic = false;
+
     var state = {
         status: null, roomId: null, role: null, joinToken: null, sessionId: null,
         pc: null, mic: null, publishedMid: null, subscribed: {}, unsubs: [],
@@ -44,6 +54,7 @@
     }
 
     function renderStrip() {
+        if (ux('status')) return;
         var host = document.getElementById('globalChatMessages');
         var strip = document.getElementById('bqAudioRoomsStrip');
         var s = state.status;
@@ -85,7 +96,9 @@
             if (old) old.remove();
             var box = el('div', { id: 'bqAudioAgree', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Audio room notice' });
             box.style.cssText = 'position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);max-width:92vw;width:380px;background:var(--card-bg,#111);color:var(--text,#eee);border:2px solid #f7931a;border-radius:12px;z-index:100001;padding:14px;box-sizing:border-box;';
-            box.appendChild(el('p', {}, AGREE_TEXT));
+            // The new chat UI lives inside the chat overlay, above the original panel.
+        if (window.bqAudioChatEntry) box.style.zIndex = '300000';
+        box.appendChild(el('p', {}, AGREE_TEXT));
             var row = el('div', {});
             row.style.cssText = 'display:flex;gap:8px;justify-content:flex-end;';
             var no = el('button', { type: 'button', id: 'bqAudioAgreeNo' }, 'Not now');
@@ -116,6 +129,48 @@
 
     // ---------------------------------------------------------- room
     function joinRoom(roomId, hostStart) {
+        if (window.bqAudioRoomUI) return uxJoinRoom(roomId, hostStart === true);
+        return joinRoomLegacy(roomId, hostStart);
+    }
+    function uxJoinRoom(roomId, hostStart) {
+        if (uxJoin) return uxJoin.promise;
+        var attempt = { canceled: false, uid: firebase.auth().currentUser && firebase.auth().currentUser.uid };
+        uxJoin = attempt;
+        ux('joining', roomId);
+        var agreed = hostStart === true ? Promise.resolve(true) : askAgree('join', roomId);
+        attempt.promise = agreed.then(function (ok) {
+            var nowUid = firebase.auth().currentUser && firebase.auth().currentUser.uid;
+            if (!ok || attempt.canceled || nowUid !== attempt.uid) return null;
+            return call('audioRoomJoin', { roomId: roomId });
+        }).then(function (j) {
+            if (!j) return;
+            var nowUid = firebase.auth().currentUser && firebase.auth().currentUser.uid;
+            if (attempt.canceled || nowUid !== attempt.uid) {
+                if (nowUid && nowUid === attempt.uid) call('audioRoomLeave', { roomId: roomId }).catch(function () {});
+                return;
+            }
+            state.roomId = roomId;
+            state.role = j.role;
+            state.joinToken = j.joinToken;
+            state.sessionId = j.sessionId;
+            state.iceServers = j.iceServers || [];
+            state.parts = {};
+            openPanel(j.room || {}, j.aiListening === true);
+            listen(roomId);
+            startHeartbeat();
+            setupPeer();
+            ux('peer', state.pc);
+            return subscribeSpeakers();
+        }).catch(function (e) {
+            if (!attempt.canceled) ux('error', e);
+        }).then(function () {
+            if (uxJoin === attempt) uxJoin = null;
+            ux('settled');
+        });
+        return attempt.promise;
+    }
+
+    function joinRoomLegacy(roomId, hostStart) {
         var agreed = hostStart === true ? Promise.resolve(true) : askAgree('join', roomId);
         return agreed.then(function (ok) {
             if (!ok) return null;
@@ -136,6 +191,8 @@
     }
 
     function openPanel(room, aiListening) {
+        state.indicatorText = aiListening === true ? AI_INDICATOR_TEXT : NO_AI_INDICATOR_TEXT;
+        if (ux('open', room)) return;
         var p = document.getElementById('bqAudioRoomPanel');
         if (p) p.remove();
         p = el('div', { id: 'bqAudioRoomPanel', role: 'dialog', 'aria-label': 'Audio room' });
@@ -167,6 +224,7 @@
     }
 
     function renderRoom() {
+        if (ux('render')) return;
         var line = document.getElementById('bqAudioRoleLine');
         var list = document.getElementById('bqAudioParticipants');
         var controls = document.getElementById('bqAudioControls');
@@ -247,7 +305,8 @@
         var db = firebase.firestore();
         var room = db.collection('audio_rooms').doc(roomId);
         state.unsubs.push(room.onSnapshot(function (snap) {
-            if (!snap.exists || (snap.data() || {}).status !== 'live') { toast('This room has ended.'); closePanel(); }
+            if (snap.exists && (snap.data() || {}).status === 'live' && state.roomId === roomId) ux('room', snap.data() || {});
+            if (!snap.exists || (snap.data() || {}).status !== 'live') { if (ux('ended', snap.exists ? (snap.data() || {}) : {})) { closePanel(); return; } toast('This room has ended.'); closePanel(); }
         }, function () {}));
         state.unsubs.push(room.collection('participants').onSnapshot(function (qs) {
             var me = firebase.auth().currentUser && firebase.auth().currentUser.uid;
@@ -255,13 +314,16 @@
             qs.forEach(function (d) { parts[d.id] = Object.assign({ uid: d.id }, d.data() || {}); });
             state.parts = parts;
             var mine = parts[me];
-            if (mine && mine.removed) { toast('You were removed from this room.'); closePanel(); return; }
+            if (mine && mine.removed) { if (ux('removed')) { closePanel(); return; } toast('You were removed from this room.'); closePanel(); return; }
+            if (window.bqAudioRoomUI && mine && mine.role) state.role = mine.role;
+            if (state.roomId) ux('participants', parts);
             if (mine && mine.mutedByMod && state.mic) setMicEnabled(false);
             if (mine && mine.role === 'listener' && state.mic) stopMic();
             renderRoom();
             subscribeSpeakers();
         }, function () {}));
         state.unsubs.push(room.collection('reactions').onSnapshot(function (qs) {
+            if (ux('reactions', qs)) return;
             var feed = document.getElementById('bqAudioReactionFeed');
             if (!feed) return;
             qs.docChanges().forEach(function (c) {
@@ -280,9 +342,14 @@
 
     function startHeartbeat() {
         clearInterval(state.heartbeat);
+        // The chat UI sends heartbeats from its single shared timer.
+        if (window.bqAudioRoomUI) { state.heartbeat = null; return; }
         state.heartbeat = setInterval(function () {
             if (!state.roomId) return;
-            call('audioRoomHeartbeat', { roomId: state.roomId, selfMuted: !state.micOn }).catch(function () {});
+            var beatRoom = state.roomId;
+            call('audioRoomHeartbeat', { roomId: state.roomId, selfMuted: !state.micOn }).catch(function (e) {
+                if (state.roomId === beatRoom) ux('heartbeatError', e);
+            });
         }, 25000);
     }
 
@@ -291,6 +358,8 @@
     var HIDDEN_LEAVE_MS = 120000;
     function onVisibilityChange() {
         if (!state.roomId) return;
+        // The chat UI runs its own 2-minute hidden timer and requests host handoff.
+        if (window.bqAudioRoomUI) return;
         if (document.hidden) {
             if (state.hiddenTimer) return;
             state.hiddenTimer = setTimeout(function () {
@@ -333,6 +402,7 @@
         var mid = ev.transceiver && ev.transceiver.mid != null ? String(ev.transceiver.mid) : ev.track.id;
         state.audioEls[mid] = a;
         ev.track.addEventListener('ended', function () { dropAudio(mid); });
+        ux('track', { track: ev.track, audio: a, stream: stream, transceiver: ev.transceiver || null });
     }
     function dropAudio(mid) {
         var a = state.audioEls[mid];
@@ -381,7 +451,20 @@
     }
     function startMic() {
         if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { toast('This browser cannot use the microphone.'); return Promise.resolve(); }
+        var startingRoom = state.roomId, startingPc = state.pc;
+        if (window.bqAudioRoomUI) {
+            if (uxStartingMic) return Promise.resolve();
+            uxStartingMic = true;
+        }
         return navigator.mediaDevices.getUserMedia({ audio: true, video: false }).then(function (stream) {
+            if (window.bqAudioRoomUI) {
+                var me = firebase.auth().currentUser && firebase.auth().currentUser.uid;
+                var mine = state.parts[me] || {};
+                if (!state.roomId || state.roomId !== startingRoom || state.pc !== startingPc || !canSpeak() || mine.mutedByMod) {
+                    stream.getTracks().forEach(function (t) { t.stop(); });
+                    return;
+                }
+            }
             state.mic = stream;
             var pc = state.pc;
             pc.ontrack = playTrack;
@@ -397,7 +480,15 @@
                     state.publishedMid = tx.mid;
                     if (r && r.sessionDescription) return pc.setRemoteDescription(r.sessionDescription);
                 }).then(function () { state.micOn = true; renderRoom(); });
-        }).catch(function (e) { stopMic(); toast(errText(e)); });
+        }).catch(function (e) {
+            if (window.bqAudioRoomUI) {
+                if (state.roomId !== startingRoom || state.pc !== startingPc) return;
+                stopMic();
+                ux('micError', e);
+                return;
+            }
+            stopMic(); toast(errText(e));
+        }).then(function () { uxStartingMic = false; });
     }
 
     function subscribeSpeakers() {
@@ -417,6 +508,7 @@
             var got = (r && Array.isArray(r.speakers)) ? r.speakers : [];
             got.forEach(function (x) { if (x && x.uid) { state.subscribed[x.uid] = true; state.subMids[x.uid] = String(x.mid); } });
             if (!r || !r.sessionDescription || !got.length) return;
+            ux('subscribed', { pc: pc, want: got.map(function (x) { return x.uid; }), tracks: r.tracks || [] });
             return pc.setRemoteDescription(r.sessionDescription).then(function () { return pc.createAnswer(); })
                 .then(function (ans) { return pc.setLocalDescription(ans); })
                 .then(function () { return signal('renegotiate', { sessionDescription: { type: 'answer', sdp: pc.localDescription.sdp } }); });
@@ -439,6 +531,7 @@
         if (id) call('audioRoomLeave', { roomId: id }).catch(function () {});
     }
     function closePanel() {
+        ux('closing');
         stopListening();
         clearInterval(state.heartbeat);
         clearTimeout(state.subRetry);
@@ -448,6 +541,7 @@
         state.pc = null;
         Object.keys(state.audioEls).forEach(function (k) { try { state.audioEls[k].pause(); } catch (e) {} });
         state.audioEls = {};
+        state.indicatorText = null;
         state.roomId = null;
         state.role = null;
         state.joinToken = null;
@@ -456,25 +550,48 @@
         renderStrip();
     }
 
-    // Watch for the chat view being drawn.
-    var pending = false;
-    var mo = new MutationObserver(function () {
-        if (pending) return;
-        pending = true;
-        setTimeout(function () {
-            pending = false;
-            if (document.getElementById('globalChatMessages') && !document.getElementById('bqAudioRoomsStrip')) {
-                if (state.status) renderStrip(); else refreshStatus();
-            }
-        }, 300);
-    });
+    // Speed (Dec 31): global-chat.js loads this file the first time the chat
+    // view is drawn and calls onChatShown() on every later draw, so there is no
+    // body-wide MutationObserver and no audioRoomStatus call for players who
+    // never open chat.
+    function onChatShown() {
+        if (ux('status')) return;
+        if (!document.getElementById('globalChatMessages')) return;
+        if (document.getElementById('bqAudioRoomsStrip')) return;
+        if (state.status) renderStrip(); else refreshStatus();
+    }
+    var authHooked = false;
     function boot() {
-        mo.observe(document.body, { childList: true, subtree: true });
-        if (window.firebase && firebase.auth) {
+        if (window.bqAudioChatEntry) return;
+        if (!authHooked && window.firebase && firebase.auth) {
+            authHooked = true;
+            // onAuthStateChanged fires once right away, which does the first refresh.
             firebase.auth().onAuthStateChanged(function () { state.status = null; refreshStatus(); });
+        } else {
+            onChatShown();
         }
     }
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
 
-    window.bqAudioRooms = { refresh: refreshStatus, join: joinRoom, _state: state };
+    window.bqAudioRooms = { refresh: refreshStatus, join: joinRoom, onChatShown: onChatShown, _state: state };
+    if (window.bqAudioChatEntry) {
+        window.bqAudioRooms.ui = {
+            call: call, state: state, canSpeak: canSpeak, isMod: isMod,
+            leave: leaveRoom, close: closePanel, toggleMic: toggleMic, stopMic: stopMic,
+            setRole: setRole, modMute: modMute,
+            agree: function (action) { return askAgree(action); },
+            joinHostStart: function (roomId) { return joinRoom(roomId, true); },
+            cancelJoin: function () {
+                if (uxJoin) {
+                    uxJoin.canceled = true;
+                    var pending = document.getElementById('bqAudioAgree');
+                    if (pending && state.roomId == null) {
+                        var no = document.getElementById('bqAudioAgreeNo');
+                        if (no) no.click();
+                    }
+                }
+            },
+            isJoining: function () { return !!uxJoin; }
+        };
+    }
 })();

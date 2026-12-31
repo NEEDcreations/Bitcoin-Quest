@@ -206,7 +206,11 @@ async function main() {
             assert.strictEqual(s.eligible, false, u);
             assert.strictEqual(s.reason, cases[u], u);
         }
-        await expectFail(handlers.audioRoomStatus({}, {}), null);
+        // Signed-out visitors only get the generic teaser flag.
+        assert.deepStrictEqual(await handlers.audioRoomStatus({}, {}), { enabled: true });
+        await expectFail(handlers.audioRoomList({}, {}), null);
+        await expectFail(handlers.audioRoomJoin({ roomId: typeof room === 'string' ? room : (room.roomId || room.id) }, {}), null);
+        await expectFail(handlers.audioRoomCreate({ title: 'Signed out room' }, {}), null);
     });
 
     await test('banned, locked and guest accounts refused', async function () {
@@ -787,11 +791,11 @@ async function main() {
         assert.ok(peerAt > 0);
         assert.strictEqual((client.match(/new RTCPeerConnection/g) || []).length, 1);
         assert.ok(/function setupPeer\(\)/.test(client));
-        // setupPeer is only called from joinRoom
+        // setupPeer is only called from the two join paths (original and chat UI).
         const calls = client.match(/setupPeer\(\)/g) || [];
-        assert.strictEqual(calls.length, 2, 'definition + one call');
+        assert.strictEqual(calls.length, 3, 'definition + original join + chat UI join');
         const joinBody = client.slice(client.indexOf('function joinRoom('), client.indexOf('function openPanel('));
-        assert.ok(joinBody.indexOf('setupPeer()') !== -1);
+        assert.strictEqual((joinBody.match(/setupPeer\(\)/g) || []).length, 2);
     });
 
     await test('Scale 2: at most 6 active speakers (host included), server enforced', async function () {
