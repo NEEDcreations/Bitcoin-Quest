@@ -61,35 +61,10 @@ jobs:
           git push origin HEAD:gh-pages
           echo "changed=true" >> "$GITHUB_OUTPUT"
 
-      - name: Stage static site
+      - name: Stage static site (allowlist of files the site serves)
         if: steps.commit.outputs.changed == 'true'
         run: |
-          mkdir _site
-          rsync -a \
-            --exclude='functions/' \
-            --exclude='.wrangler/' \
-            --exclude='.firebase/' \
-            --exclude='.github/' \
-            --exclude='node_modules/' \
-            --exclude='_site/' \
-            --exclude='.git/' \
-            --exclude='*.sh' \
-            --exclude='*.py' \
-            --exclude='*.mjs' \
-            --exclude='*.bak' \
-            --exclude='*.src' \
-            --exclude='*.src.*' \
-            --exclude='tests/' \
-            --exclude='scripts/' \
-            --exclude='workers/' \
-            --exclude='.env' \
-            --exclude='.env.*' \
-            --exclude='firestore.rules' \
-            --exclude='storage.rules' \
-            --exclude='firestore.indexes.json' \
-            --exclude='*.md' \
-            --exclude='firebase.*.json' \
-            . _site/
+          python3 scripts/hosting-allowlist.py . _site
 
       - name: Setup Pages
         if: steps.commit.outputs.changed == 'true'
