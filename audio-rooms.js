@@ -1,0 +1,380 @@
+/* Audio rooms, phase 1 (like X Spaces). Off unless the server says
+ * config/audioRooms.enabled. 18+ only; the server enforces age, Premium and
+ * roles. The browser never talks to the Cloudflare SFU API directly: SDP goes
+ * through audioRoomSignal. Nothing is recorded. Nacho captions/voice: phase 2. */
+(function () {
+    'use strict';
+    if (window.bqAudioRooms) return;
+
+    var state = {
+        status: null, roomId: null, role: null, joinToken: null, sessionId: null,
+        pc: null, mic: null, publishedMid: null, subscribed: {}, unsubs: [],
+        heartbeat: null, parts: {}, audioEls: {}
+    };
+
+    function fn(name) { return firebase.functions().httpsCallable(name); }
+    function call(name, data) { return fn(name)(data || {}).then(function (r) { return r && r.data; }); }
+    function el(tag, attrs, text) {
+        var e = document.createElement(tag);
+        Object.keys(attrs || {}).forEach(function (k) { e.setAttribute(k, attrs[k]); });
+        if (text != null) e.textContent = text;
+        return e;
+    }
+    function toast(msg) {
+        var t = document.getElementById('bqAudioToast');
+        if (!t) {
+            t = el('div', { id: 'bqAudioToast', role: 'status' });
+            t.style.cssText = 'position:fixed;left:50%;bottom:80px;transform:translateX(-50%);background:#222;color:#fff;padding:8px 14px;border-radius:10px;z-index:100000;font-size:14px;max-width:90vw;';
+            document.body.appendChild(t);
+        }
+        t.textContent = msg;
+        t.style.display = 'block';
+        clearTimeout(t._h);
+        t._h = setTimeout(function () { t.style.display = 'none'; }, 3500);
+    }
+    function errText(e) { return (e && e.message) ? e.message : 'Something went wrong.'; }
+    function isMod() { return state.role === 'host' || state.role === 'cohost'; }
+    function canSpeak() { return isMod() || state.role === 'speaker'; }
+
+    // ---------------------------------------------------------- entry strip
+    function refreshStatus() {
+        if (!window.firebase || !firebase.auth || !firebase.auth().currentUser) return Promise.resolve(null);
+        return call('audioRoomStatus').then(function (s) { state.status = s; renderStrip(); return s; })
+            .catch(function () { state.status = null; renderStrip(); return null; });
+    }
+
+    function renderStrip() {
+        var host = document.getElementById('globalChatMessages');
+        var strip = document.getElementById('bqAudioRoomsStrip');
+        var s = state.status;
+        var show = !!(s && s.enabled && s.eligible);
+        if (!show) { if (strip) strip.remove(); return; }
+        if (!host || !host.parentNode) return;
+        if (!strip) {
+            strip = el('div', { id: 'bqAudioRoomsStrip' });
+            strip.style.cssText = 'display:flex;gap:8px;align-items:center;padding:6px 12px;border-bottom:1px solid var(--border,#333);font-size:13px;overflow-x:auto;';
+            host.parentNode.insertBefore(strip, host);
+        }
+        if (state.roomId) return;
+        strip.textContent = '';
+        var label = el('strong', {}, '🎙️ Live audio');
+        strip.appendChild(label);
+        var start = el('button', { type: 'button', id: 'bqAudioStartBtn' }, '+ Start a room');
+        start.onclick = promptCreate;
+        strip.appendChild(start);
+        call('audioRoomList').then(function (r) {
+            (r && r.rooms || []).forEach(function (room) {
+                var b = el('button', { type: 'button', 'data-room': room.roomId });
+                b.appendChild(el('span', {}, '🔴 '));
+                b.appendChild(el('span', {}, room.title));
+                b.appendChild(el('span', {}, ' · ' + room.participantCount));
+                b.onclick = function () { joinRoom(room.roomId); };
+                strip.appendChild(b);
+            });
+        }).catch(function () {});
+    }
+
+    function promptCreate() {
+        var title = window.prompt('Room title (no links or contact details)');
+        if (!title) return;
+        call('audioRoomCreate', { title: title }).then(function (r) { return joinRoom(r.roomId); })
+            .catch(function (e) { toast(errText(e)); });
+    }
+
+    // ---------------------------------------------------------- room
+    function joinRoom(roomId) {
+        return call('audioRoomJoin', { roomId: roomId }).then(function (j) {
+            state.roomId = roomId;
+            state.role = j.role;
+            state.joinToken = j.joinToken;
+            state.sessionId = j.sessionId;
+            state.iceServers = j.iceServers || [];
+            openPanel(j.room || {});
+            listen(roomId);
+            startHeartbeat();
+            setupPeer();
+            return subscribeSpeakers();
+        }).catch(function (e) { toast(errText(e)); });
+    }
+
+    function openPanel(room) {
+        var p = document.getElementById('bqAudioRoomPanel');
+        if (p) p.remove();
+        p = el('div', { id: 'bqAudioRoomPanel', role: 'dialog', 'aria-label': 'Audio room' });
+        p.style.cssText = 'position:fixed;left:0;right:0;bottom:0;max-height:80vh;overflow:auto;background:var(--card-bg,#111);color:var(--text,#eee);border-top:2px solid #f7931a;z-index:99999;padding:12px 14px;box-sizing:border-box;';
+        var head = el('div', {});
+        head.style.cssText = 'display:flex;justify-content:space-between;gap:8px;align-items:center;';
+        head.appendChild(el('strong', { id: 'bqAudioRoomTitle' }, room.title || 'Audio room'));
+        var leave = el('button', { type: 'button', id: 'bqAudioLeaveBtn' }, 'Leave');
+        leave.onclick = leaveRoom;
+        head.appendChild(leave);
+        p.appendChild(head);
+        p.appendChild(el('div', { id: 'bqAudioRoleLine' }, ''));
+        p.appendChild(el('div', { id: 'bqAudioParticipants' }, ''));
+        var controls = el('div', { id: 'bqAudioControls' });
+        controls.style.cssText = 'display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;';
+        p.appendChild(controls);
+        var reacts = el('div', { id: 'bqAudioReactions' });
+        reacts.style.cssText = 'display:flex;gap:4px;margin-top:8px;';
+        ((state.status && state.status.reactions) || ['👏', '🔥', '🧡', '😂', '👍']).forEach(function (emo) {
+            var b = el('button', { type: 'button', 'aria-label': 'React ' + emo }, emo);
+            b.onclick = function () { call('audioRoomReact', { roomId: state.roomId, emoji: emo }).catch(function (e) { toast(errText(e)); }); };
+            reacts.appendChild(b);
+        });
+        p.appendChild(reacts);
+        p.appendChild(el('div', { id: 'bqAudioReactionFeed', 'aria-live': 'polite' }, ''));
+        document.body.appendChild(p);
+        renderStrip();
+    }
+
+    function renderRoom() {
+        var line = document.getElementById('bqAudioRoleLine');
+        var list = document.getElementById('bqAudioParticipants');
+        var controls = document.getElementById('bqAudioControls');
+        if (!line || !list || !controls) return;
+        var me = firebase.auth().currentUser && firebase.auth().currentUser.uid;
+        var mine = state.parts[me] || {};
+        state.role = mine.role || state.role;
+        line.textContent = 'You are a ' + (state.role === 'cohost' ? 'co-host' : state.role) + (mine.mutedByMod ? ' (muted by a host)' : '');
+        list.textContent = '';
+        var order = { host: 0, cohost: 1, speaker: 2, listener: 3 };
+        Object.keys(state.parts).map(function (k) { return state.parts[k]; })
+            .filter(function (p) { return p.present; })
+            .sort(function (a, b) { return (order[a.role] || 9) - (order[b.role] || 9); })
+            .forEach(function (p) {
+                var row = el('div', { 'data-uid': p.uid });
+                row.style.cssText = 'display:flex;gap:6px;align-items:center;flex-wrap:wrap;padding:3px 0;';
+                var icon = p.role === 'host' ? '👑' : p.role === 'cohost' ? '⭐' : p.role === 'speaker' ? '🎤' : '👂';
+                row.appendChild(el('span', {}, icon));
+                row.appendChild(el('span', { 'class': 'notranslate', translate: 'no' }, p.username || 'Player'));
+                if (p.handRaised) row.appendChild(el('span', { title: 'Raised hand' }, '✋'));
+                if (p.mutedByMod) row.appendChild(el('span', { title: 'Muted by a host' }, '🔇'));
+                if (p.uid !== me) {
+                    if (isMod()) {
+                        if (p.role === 'listener' && p.handRaised) row.appendChild(btn('Invite to speak', function () { setRole('accept_hand', p.uid); }));
+                        else if (p.role === 'listener') row.appendChild(btn('Invite to speak', function () { setRole('invite_speaker', p.uid); }));
+                        if (p.role === 'speaker' || p.role === 'cohost') {
+                            row.appendChild(btn(p.mutedByMod ? 'Unmute' : 'Mute', function () { modMute(p.uid, !p.mutedByMod); }));
+                        }
+                        if (p.role === 'speaker') row.appendChild(btn('Move to listeners', function () { setRole('move_to_listener', p.uid); }));
+                        if (state.role === 'host' && p.role !== 'cohost') row.appendChild(btn('Make co-host', function () { setRole('make_cohost', p.uid); }));
+                        if (state.role === 'host' && p.role === 'cohost') row.appendChild(btn('Remove co-host', function () { setRole('remove_cohost', p.uid); }));
+                        if (!(p.role === 'cohost' && state.role !== 'host')) row.appendChild(btn('Remove', function () {
+                            call('audioRoomRemove', { roomId: state.roomId, targetUid: p.uid }).catch(function (e) { toast(errText(e)); });
+                        }));
+                    }
+                    row.appendChild(btn('Report', function () { report('speaker', p.uid); }));
+                }
+                list.appendChild(row);
+            });
+        controls.textContent = '';
+        if (state.role === 'listener') {
+            controls.appendChild(btn(mine.handRaised ? 'Lower hand' : '✋ Raise hand', function () {
+                call('audioRoomRaiseHand', { roomId: state.roomId, raised: !mine.handRaised }).catch(function (e) { toast(errText(e)); });
+            }));
+        }
+        if (canSpeak()) {
+            controls.appendChild(btn(state.micOn ? 'Mute mic' : '🎙️ Turn on mic', toggleMic));
+            if (state.role === 'speaker') controls.appendChild(btn('Move to listeners', function () { setRole('move_to_listener', me); }));
+        }
+        if (isMod()) controls.appendChild(btn('End room', function () {
+            call('audioRoomEnd', { roomId: state.roomId }).then(closePanel).catch(function (e) { toast(errText(e)); });
+        }));
+        controls.appendChild(btn('Report room', function () { report('room'); }));
+    }
+
+    function btn(label, onclick) {
+        var b = el('button', { type: 'button' }, label);
+        b.onclick = onclick;
+        return b;
+    }
+    function setRole(action, targetUid) {
+        call('audioRoomSetRole', { roomId: state.roomId, action: action, targetUid: targetUid }).catch(function (e) { toast(errText(e)); });
+    }
+    function modMute(targetUid, muted) {
+        call('audioRoomMute', { roomId: state.roomId, targetUid: targetUid, muted: muted }).catch(function (e) { toast(errText(e)); });
+    }
+    function report(kind, targetUid) {
+        var reason = window.prompt('Report reason: spam, harassment, hate, sexual, scam, violence, self_harm, minor_safety, other', 'other');
+        if (!reason) return;
+        var note = window.prompt('Anything to add? (optional)') || '';
+        call('audioRoomReport', { roomId: state.roomId, kind: kind, targetUid: targetUid, reason: reason.trim(), note: note })
+            .then(function () { toast('Thanks. The team will review this report.'); })
+            .catch(function (e) { toast(errText(e)); });
+    }
+
+    function listen(roomId) {
+        stopListening();
+        var db = firebase.firestore();
+        var room = db.collection('audio_rooms').doc(roomId);
+        state.unsubs.push(room.onSnapshot(function (snap) {
+            if (!snap.exists || (snap.data() || {}).status !== 'live') { toast('This room has ended.'); closePanel(); }
+        }, function () {}));
+        state.unsubs.push(room.collection('participants').onSnapshot(function (qs) {
+            var me = firebase.auth().currentUser && firebase.auth().currentUser.uid;
+            var parts = {};
+            qs.forEach(function (d) { parts[d.id] = Object.assign({ uid: d.id }, d.data() || {}); });
+            state.parts = parts;
+            var mine = parts[me];
+            if (mine && mine.removed) { toast('You were removed from this room.'); closePanel(); return; }
+            if (mine && mine.mutedByMod && state.mic) setMicEnabled(false);
+            if (mine && mine.role === 'listener' && state.mic) stopMic();
+            renderRoom();
+            subscribeSpeakers();
+        }, function () {}));
+        state.unsubs.push(room.collection('reactions').onSnapshot(function (qs) {
+            var feed = document.getElementById('bqAudioReactionFeed');
+            if (!feed) return;
+            qs.docChanges().forEach(function (c) {
+                if (c.type !== 'added') return;
+                var r = c.doc.data() || {};
+                var s = el('span', {}, (r.emoji || '') + ' ');
+                feed.appendChild(s);
+                setTimeout(function () { s.remove(); }, 4000);
+            });
+        }, function () {}));
+    }
+    function stopListening() {
+        state.unsubs.forEach(function (u) { try { u(); } catch (e) {} });
+        state.unsubs = [];
+    }
+
+    function startHeartbeat() {
+        clearInterval(state.heartbeat);
+        state.heartbeat = setInterval(function () {
+            if (!state.roomId) return;
+            call('audioRoomHeartbeat', { roomId: state.roomId, selfMuted: !state.micOn }).catch(function () {});
+        }, 25000);
+    }
+
+    // ---------------------------------------------------------- WebRTC
+    function signal(op, extra) {
+        return call('audioRoomSignal', Object.assign({ roomId: state.roomId, joinToken: state.joinToken, op: op }, extra || {}));
+    }
+    function setupPeer() {
+        if (state.pc) try { state.pc.close(); } catch (e) {}
+        state.pc = new RTCPeerConnection({ iceServers: state.iceServers });
+        state.subscribed = {};
+    }
+    function waitIce(pc) {
+        if (pc.iceGatheringState === 'complete') return Promise.resolve();
+        return new Promise(function (resolve) {
+            var t = setTimeout(resolve, 3000);
+            pc.addEventListener('icegatheringstatechange', function () {
+                if (pc.iceGatheringState === 'complete') { clearTimeout(t); resolve(); }
+            });
+        });
+    }
+    function playTrack(ev) {
+        var stream = ev.streams && ev.streams[0] ? ev.streams[0] : new MediaStream([ev.track]);
+        var a = new Audio();
+        a.srcObject = stream;
+        a.autoplay = true;
+        a.play().catch(function () {});
+        state.audioEls[ev.track.id] = a;
+    }
+
+    function toggleMic() {
+        if (!state.mic) return startMic();
+        if (state.micOn) { setMicEnabled(false); return; }
+        var me = firebase.auth().currentUser && firebase.auth().currentUser.uid;
+        if ((state.parts[me] || {}).mutedByMod) { toast('A host muted you.'); return; }
+        setMicEnabled(true);
+    }
+    function setMicEnabled(on) {
+        if (!state.mic) return;
+        state.mic.getAudioTracks().forEach(function (t) { t.enabled = !!on; });
+        state.micOn = !!on;
+        renderRoom();
+    }
+    function stopMic() {
+        if (state.mic) state.mic.getTracks().forEach(function (t) { t.stop(); });
+        state.mic = null;
+        state.micOn = false;
+        if (state.publishedMid) signal('close').catch(function () {});
+        state.publishedMid = null;
+    }
+    function startMic() {
+        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { toast('This browser cannot use the microphone.'); return Promise.resolve(); }
+        return navigator.mediaDevices.getUserMedia({ audio: true, video: false }).then(function (stream) {
+            state.mic = stream;
+            var pc = state.pc;
+            pc.ontrack = playTrack;
+            var tx = pc.addTransceiver(stream.getAudioTracks()[0], { direction: 'sendonly', streams: [stream] });
+            return pc.createOffer().then(function (offer) { return pc.setLocalDescription(offer); })
+                .then(function () { return waitIce(pc); })
+                .then(function () {
+                    return signal('publish', {
+                        sessionDescription: { type: 'offer', sdp: pc.localDescription.sdp },
+                        tracks: [{ location: 'local', mid: tx.mid, kind: 'audio' }]
+                    });
+                }).then(function (r) {
+                    state.publishedMid = tx.mid;
+                    if (r && r.sessionDescription) return pc.setRemoteDescription(r.sessionDescription);
+                }).then(function () { state.micOn = true; renderRoom(); });
+        }).catch(function (e) { stopMic(); toast(errText(e)); });
+    }
+
+    function subscribeSpeakers() {
+        if (!state.pc || !state.roomId) return Promise.resolve();
+        var me = firebase.auth().currentUser && firebase.auth().currentUser.uid;
+        var want = Object.keys(state.parts).filter(function (u) {
+            var p = state.parts[u];
+            return u !== me && p.present && (p.role === 'host' || p.role === 'cohost' || p.role === 'speaker') && !state.subscribed[u];
+        });
+        if (!want.length || state.subscribing) return Promise.resolve();
+        state.subscribing = true;
+        var pc = state.pc;
+        pc.ontrack = playTrack;
+        return signal('subscribe', { speakers: want }).then(function (r) {
+            if (!r || !r.sessionDescription) return;
+            want.forEach(function (u) { state.subscribed[u] = true; });
+            return pc.setRemoteDescription(r.sessionDescription).then(function () { return pc.createAnswer(); })
+                .then(function (ans) { return pc.setLocalDescription(ans); })
+                .then(function () { return signal('renegotiate', { sessionDescription: { type: 'answer', sdp: pc.localDescription.sdp } }); });
+        }).catch(function () {}).then(function () { state.subscribing = false; });
+    }
+
+    function leaveRoom() {
+        var id = state.roomId;
+        closePanel();
+        if (id) call('audioRoomLeave', { roomId: id }).catch(function () {});
+    }
+    function closePanel() {
+        stopListening();
+        clearInterval(state.heartbeat);
+        stopMic();
+        if (state.pc) try { state.pc.close(); } catch (e) {}
+        state.pc = null;
+        Object.keys(state.audioEls).forEach(function (k) { try { state.audioEls[k].pause(); } catch (e) {} });
+        state.audioEls = {};
+        state.roomId = null;
+        state.role = null;
+        state.joinToken = null;
+        var p = document.getElementById('bqAudioRoomPanel');
+        if (p) p.remove();
+        renderStrip();
+    }
+
+    // Watch for the chat view being drawn.
+    var pending = false;
+    var mo = new MutationObserver(function () {
+        if (pending) return;
+        pending = true;
+        setTimeout(function () {
+            pending = false;
+            if (document.getElementById('globalChatMessages') && !document.getElementById('bqAudioRoomsStrip')) {
+                if (state.status) renderStrip(); else refreshStatus();
+            }
+        }, 300);
+    });
+    function boot() {
+        mo.observe(document.body, { childList: true, subtree: true });
+        if (window.firebase && firebase.auth) {
+            firebase.auth().onAuthStateChanged(function () { state.status = null; refreshStatus(); });
+        }
+    }
+    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
+
+    window.bqAudioRooms = { refresh: refreshStatus, join: joinRoom, _state: state };
+})();

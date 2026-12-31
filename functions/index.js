@@ -10869,6 +10869,45 @@ const epochPassFns = require('./src/epochPass').makeEpochPassHandlers({
 });
 exports.getEpochPass = functionsV1.runWith({ enforceAppCheck: true }).https.onCall(epochPassFns.getEpochPass);
 exports.claimEpochPassReward = functionsV1.runWith({ enforceAppCheck: true }).https.onCall(epochPassFns.claimEpochPassReward);
+// ================================================================
+// AUDIO ROOMS, phase 1 (Phil via Rufus, Dec 30, 2026). Off unless
+// config/audioRooms.enabled === true. 18+ only, free for 18+ until
+// 2027-01-03 00:00 ET, paid Premium after. Cloudflare Realtime SFU
+// credentials come from Secret Manager (CF_REALTIME_APP_ID,
+// CF_REALTIME_APP_SECRET), bound only to the callables that call the SFU.
+// No recording. See src/audioRooms.js.
+// ================================================================
+const audioRoomsSfuAppId = defineSecret('CF_REALTIME_APP_ID');
+const audioRoomsSfuAppSecret = defineSecret('CF_REALTIME_APP_SECRET');
+const audioRoomFns = require('./src/audioRooms').createAudioRoomHandlers({
+    db: db,
+    admin: admin,
+    HttpsError: functionsV1.https.HttpsError,
+    isGuest: function (context) { return guestGate.isGuestCaller(admin, context); },
+    moderateText: require('./src/moderateText').moderateText,
+    scanSeed: function (text) { return accountLock.scanFields({ text: text }, ['text']).hits.length > 0; },
+});
+const audioRoomCall = { enforceAppCheck: true };
+const audioRoomSfuCall = { enforceAppCheck: true, secrets: [audioRoomsSfuAppId, audioRoomsSfuAppSecret] };
+exports.audioRoomStatus = functionsV1.runWith(audioRoomCall).https.onCall(audioRoomFns.audioRoomStatus);
+exports.audioRoomList = functionsV1.runWith(audioRoomCall).https.onCall(audioRoomFns.audioRoomList);
+exports.audioRoomCreate = functionsV1.runWith(audioRoomCall).https.onCall(audioRoomFns.audioRoomCreate);
+exports.audioRoomJoin = functionsV1.runWith(Object.assign({ serviceAccount: runtimeSa('audioRoomJoin') }, audioRoomSfuCall)).https.onCall(audioRoomFns.audioRoomJoin);
+exports.audioRoomLeave = functionsV1.runWith(Object.assign({ serviceAccount: runtimeSa('audioRoomLeave') }, audioRoomSfuCall)).https.onCall(audioRoomFns.audioRoomLeave);
+exports.audioRoomEnd = functionsV1.runWith(audioRoomCall).https.onCall(audioRoomFns.audioRoomEnd);
+exports.audioRoomHeartbeat = functionsV1.runWith(audioRoomCall).https.onCall(audioRoomFns.audioRoomHeartbeat);
+exports.audioRoomRaiseHand = functionsV1.runWith(audioRoomCall).https.onCall(audioRoomFns.audioRoomRaiseHand);
+exports.audioRoomSetRole = functionsV1.runWith(audioRoomCall).https.onCall(audioRoomFns.audioRoomSetRole);
+exports.audioRoomMute = functionsV1.runWith(Object.assign({ serviceAccount: runtimeSa('audioRoomMute') }, audioRoomSfuCall)).https.onCall(audioRoomFns.audioRoomMute);
+exports.audioRoomRemove = functionsV1.runWith(Object.assign({ serviceAccount: runtimeSa('audioRoomRemove') }, audioRoomSfuCall)).https.onCall(audioRoomFns.audioRoomRemove);
+exports.audioRoomReact = functionsV1.runWith(audioRoomCall).https.onCall(audioRoomFns.audioRoomReact);
+exports.audioRoomReport = functionsV1.runWith(audioRoomCall).https.onCall(audioRoomFns.audioRoomReport);
+exports.audioRoomSignal = functionsV1.runWith(Object.assign({ serviceAccount: runtimeSa('audioRoomSignal') }, audioRoomSfuCall)).https.onCall(audioRoomFns.audioRoomSignal);
+exports.audioRoomSweep = onSchedule({
+    schedule: 'every 1 minutes',
+    timeZone: 'UTC',
+}, async function () { return audioRoomFns.sweep(); });
+
 accountLock.gateLockedCallables(exports, accountLock.lockGatedNames(require('./src/killSwitch').gatedNames()), {
     getDb: function () { return db; },
     HttpsError: functionsV1.https.HttpsError,

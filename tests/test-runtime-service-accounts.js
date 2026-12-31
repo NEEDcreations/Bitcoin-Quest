@@ -32,7 +32,7 @@ test('manifest lists exactly the secret-bound exports (plus any feature-flagged 
     });
     const exportedManifest = manifest.filter(function (n) { return unexported.indexOf(n) === -1; });
     assert.deepStrictEqual(exportedManifest, secretBound);
-    assert.strictEqual(manifest.length, 68);
+    assert.strictEqual(manifest.length, 73); // +5 audio room SFU callables
 });
 
 const HOLDOVER = ['regenerateRecoveryCodes', 'totpCheck', 'totpSetup', 'totpStepUp'];

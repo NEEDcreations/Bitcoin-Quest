@@ -58,6 +58,14 @@ const RUNTIME_SERVICE_ACCOUNTS = Object.freeze({
     // Same account and grants as claimCipherWin (NWC_URL + DELETION_HMAC_SECRET):
     // no new service account or IAM grant for the Favor block claim.
     claimFavorBlock: { id: 'fn-claim-cipher-win', extra: ['auth'] },
+    // Audio rooms (phase 1): Cloudflare Realtime SFU app id + secret only.
+    // These accounts must be created with secretAccessor on those two
+    // secrets before the audio room callables are deployed.
+    audioRoomJoin: { id: 'fn-audio-room-join', extra: [] },
+    audioRoomLeave: { id: 'fn-audio-room-leave', extra: [] },
+    audioRoomMute: { id: 'fn-audio-room-mute', extra: [] },
+    audioRoomRemove: { id: 'fn-audio-room-remove', extra: [] },
+    audioRoomSignal: { id: 'fn-audio-room-signal', extra: [] },
     claimSats: { id: 'fn-claim-sats', extra: ['auth', 'fcm'] },
     confirmAccountLink: { id: 'fn-confirm-account-link', extra: ['auth'] },
     confirmTipSent: { id: 'fn-confirm-tip-sent', extra: ['fcm'] },

@@ -1687,6 +1687,56 @@ service cloud.firestore {
                       && request.resource.data.lastSeen <= request.time.toMillis() + 5000);
       }
     }
+    // Audio rooms, phase 1. Every write is server-side (audioRoom* callables),
+    // so clients cannot create rooms, pick or change roles, clear a removal,
+    // raise hands for others, or post reactions directly. Signed-in players
+    // can read live-room state; the server decides who may join (18+).
+    // Server-only: audio_room_sessions (join tokens), audio_room_limits
+    // (rate limits), audio_room_bans (removed players), config/audioRooms.
+    // Mirrors audioRooms.adultStatus(): confirmed 18+ and no Kids/minor mark.
+    function audioRoomAdult() {
+      let u = get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+      return request.auth != null
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && (u.get('over18', false) == true || u.get('ageConfirmed18', false) == true)
+        && u.get('ageUnder18', false) != true
+        && u.get('isMinor', false) != true
+        && u.get('under13', false) != true
+        && u.get('kids', false) != true
+        && u.get('isKids', false) != true
+        && u.get('kidsMode', false) != true;
+    }
+    function audioRoomPresent(roomId) {
+      return request.auth != null
+        && exists(/databases/$(database)/documents/audio_rooms/$(roomId)/participants/$(request.auth.uid))
+        && get(/databases/$(database)/documents/audio_rooms/$(roomId)/participants/$(request.auth.uid)).data.get('present', false) == true
+        && get(/databases/$(database)/documents/audio_rooms/$(roomId)/participants/$(request.auth.uid)).data.get('removed', false) != true;
+    }
+    match /audio_rooms/{roomId} {
+      allow read: if isAdmin() || audioRoomAdult();
+      allow write: if false;
+
+      match /participants/{uid} {
+        allow read: if isAdmin() || audioRoomAdult();
+        allow write: if false;
+      }
+
+      // Reactions are short-lived; only people in the room see them.
+      match /reactions/{reactionId} {
+        allow read: if isAdmin() || audioRoomPresent(roomId);
+        allow write: if false;
+      }
+    }
+    match /audio_room_sessions/{tokenHash} {
+      allow read, write: if false;
+    }
+    match /audio_room_limits/{docId} {
+      allow read, write: if false;
+    }
+    match /audio_room_bans/{docId} {
+      allow read, write: if false;
+    }
+
     // Invite codes and the one-open-room-per-host marker: server-only.
     match /pvp_room_codes/{code} {
       allow read, write: if false;
