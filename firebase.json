@@ -183,7 +183,7 @@
       ],
       "target": "prod",
       "predeploy": [
-        "python3 \"$RESOURCE_DIR/scripts/hosting-allowlist.py\" \"$RESOURCE_DIR\" \"$RESOURCE_DIR/_site\""
+        "python3 \"$PROJECT_DIR/scripts/hosting-allowlist.py\" \"$PROJECT_DIR\" \"$PROJECT_DIR/_site\""
       ]
     },
     {
@@ -378,7 +378,7 @@
       ],
       "target": "dev",
       "predeploy": [
-        "python3 \"$RESOURCE_DIR/scripts/hosting-allowlist.py\" \"$RESOURCE_DIR\" \"$RESOURCE_DIR/_site\""
+        "python3 \"$PROJECT_DIR/scripts/hosting-allowlist.py\" \"$PROJECT_DIR\" \"$PROJECT_DIR/_site\""
       ]
     }
   ],
