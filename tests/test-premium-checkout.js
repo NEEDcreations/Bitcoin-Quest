@@ -174,6 +174,10 @@ function setup(opts) {
             return { ok: true, status: 200, json: async function () { return { data: inv ? [{ invoice: inv }] : [] }; } };
         }
         if (url.indexOf('https://api.stripe.com/v1/checkout/sessions') === 0 && init.method === 'POST') {
+            const sent = new URLSearchParams(init.body || '');
+            if (sent.has('customer_creation') && (sent.has('customer') || sent.get('mode') !== 'payment')) {
+                return { ok: false, status: 400, json: async function () { return { error: { code: 'parameter_unknown' } }; } };
+            }
             return { ok: true, status: 200, json: async function () {
                 const id = 'cs_test_' + (++idn);
                 const form = new URLSearchParams(init.body || '');

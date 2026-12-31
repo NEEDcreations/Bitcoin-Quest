@@ -428,11 +428,66 @@ test('clients open only a valid billing portal or show the existing-subscription
     assert.ok(pub.includes('out.portal === true'));
 });
 
+test('Checkout parameters: customer and customer_creation are never sent together', async () => {
+    const check = (form, mode, label) => {
+        assert.strictEqual(form.get('mode'), mode, label);
+        assert.ok(!(form.has('customer') && form.has('customer_creation')), label + ': customer and customer_creation');
+        if (form.get('mode') === 'subscription') assert.ok(!form.has('customer_creation'), label + ': subscription customer_creation');
+        if (form.has('customer_creation')) {
+            assert.strictEqual(form.get('mode'), 'payment', label);
+            assert.strictEqual(form.get('customer_creation'), 'always', label);
+        }
+    };
+    for (const channel of ['in-app', 'public']) {
+        for (const plan of ['monthly', 'yearly', 'founders']) {
+            for (const existing of [false, true]) {
+                const f = await make();
+                if (existing) {
+                    if (channel === 'in-app') {
+                        await f.db.collection('premium_entitlements').doc(f.uid).set({ stripeCustomerId: 'cus_existing' });
+                    } else {
+                        // Create a customer with an earlier checkout, then expire that session.
+                        await f.pub('monthly');
+                        for (const s of Object.values(f.state.sessions)) s.status = 'expired';
+                        f.calls.length = 0;
+                    }
+                }
+                if (channel === 'public' && plan === 'founders') {
+                    await rejects(f.pub(plan), 'founders_sign_in');
+                    continue;
+                }
+                const out = channel === 'in-app' ? await f.buy(plan) : await f.pub(plan);
+                assert.ok(out.url, channel + ' ' + plan);
+                const created = f.calls.filter(c => c.method === 'POST' && c.path === '/v1/checkout/sessions');
+                assert.strictEqual(created.length, 1, channel + ' ' + plan);
+                const form = created[0].form;
+                const label = channel + ' ' + plan + (existing ? ' existing customer' : ' new customer');
+                check(form, plan === 'founders' ? 'payment' : 'subscription', label);
+                assert.ok(form.get('customer'), label + ': customer');
+                assert.ok(!form.has('customer_creation'), label);
+            }
+        }
+    }
+});
+
 (async () => {
     let passed = 0, failed = 0;
     for (const t of tests) {
         try { await t.fn(); passed++; console.log('✅ ' + t.name); }
         catch (e) { failed++; console.log('❌ ' + t.name + ': ' + (e && e.stack || e)); }
+    }
+    try {
+        const all = require('./helpers/premium-session-fixture').allSessionCreates;
+        assert.ok(all.length > 0);
+        for (const form of all) {
+            assert.ok(!(form.has('customer') && form.has('customer_creation')), 'session sent customer and customer_creation');
+            if (form.get('mode') !== 'payment') assert.ok(!form.has('customer_creation'), 'non-payment session sent customer_creation');
+        }
+        passed++;
+        console.log('✅ every Checkout session in this suite has valid customer parameters');
+    } catch (e) {
+        failed++;
+        console.log('❌ every Checkout session in this suite has valid customer parameters: ' + (e && e.stack || e));
     }
     console.log('\n' + passed + ' passed, ' + failed + ' failed');
     process.exit(failed ? 1 : 0);

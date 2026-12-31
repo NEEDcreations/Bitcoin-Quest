@@ -1205,11 +1205,14 @@ function createPremiumHandlers(deps) {
                     // a real trial, when Phil has switched trials on, uses
                     // trial_period_days.
                     if (trialDays > 0) params.subscription_data.trial_period_days = trialDays;
-                } else { params.payment_intent_data = { metadata: metadata }; params.customer_creation = 'always'; }
+                } else { params.payment_intent_data = { metadata: metadata }; }
                 const note = checkoutNote(q, perksStartMs, trialEndMs, q.lifetime ? Math.round(holdMs / 60000) : 0);
                 if (note) params.custom_text = { submit: { message: note } };
                 const customerForCheckout = await ensureCustomer(who);
                 if (customerForCheckout) params.customer = customerForCheckout;
+                // Stripe accepts customer or customer_creation, not both.
+                // customer_creation is only valid for one-time payments.
+                else if (params.mode === 'payment') params.customer_creation = 'always';
                 const savedRef = coRef(who.cardAccount + '_' + q.plan);
                 // Remember the attempt so a retry after a failure uses a fresh key.
                 await savedRef.set({ attemptOrderId: orderId, plan: q.plan, idempotencyWindow: Math.floor(nowMs / CHECKOUT_WINDOW_MS), updatedAtMs: nowMs });

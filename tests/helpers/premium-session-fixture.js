@@ -21,6 +21,8 @@ function base() {
     return sandbox.out;
 }
 const { makeDb } = base();
+// Every Checkout session create across all fixtures, for checks after the suite.
+const allSessionCreates = [];
 
 class HttpsError extends Error {
     constructor(code, message, details) { super(message); this.code = code; this.details = details; }
@@ -54,6 +56,9 @@ function fixture(options) {
     const missing = () => reply({ error: { code: 'resource_missing' } }, 404);
 
     async function fetchMock(url, init) {
+        if (url === 'https://api.stripe.com/v1/checkout/sessions' && init.method === 'POST') {
+            allSessionCreates.push(new URLSearchParams(init.body || ''));
+        }
         if (!url.startsWith('https://api.stripe.com/')) throw new Error('unexpected provider call');
         const u = new URL(url);
         const p = u.pathname;
@@ -90,6 +95,9 @@ function fixture(options) {
             return reply({ data: Object.values(state.subs).filter(s => s.customer === customer), has_more: false });
         }
         if (p === '/v1/checkout/sessions' && method === 'POST') {
+            if (form.has('customer_creation') && (form.has('customer') || form.get('mode') !== 'payment')) {
+                return reply({ error: { code: 'parameter_unknown' } }, 400);
+            }
             const s = {
                 id: id('cs_test'), url: null, status: 'open',
                 expires_at: Number(form.get('expires_at')),
@@ -269,4 +277,4 @@ function fixture(options) {
 
     return { db, h, deps, clock, calls, logs, state, init, buy, pub, publicHttp, pay, get, legacyCopy, event, count, uid, ctx };
 }
-module.exports = { fixture, premium, T0, HttpsError };
+module.exports = { fixture, premium, T0, HttpsError, allSessionCreates };
