@@ -432,18 +432,20 @@ exports.nostrAuth = functionsV1.https.onCall(async (data, context) => {
         const secp = require('@noble/secp256k1');
         const crypto = require('crypto');
 
-        // Required for @noble/secp256k1 v1.x on Node 22+
-        if (!secp.utils.sha256Sync) {
-            secp.utils.sha256Sync = (...msgs) => {
+        // @noble/secp256k1 v3 takes its sync hashes from secp.hashes (v1 used
+        // secp.utils.sha256Sync / hmacSha256Sync). v3 may pass a second,
+        // undefined argument, which hash.update rejects, so skip it.
+        if (!secp.hashes.sha256) {
+            secp.hashes.sha256 = (...msgs) => {
                 const h = crypto.createHash('sha256');
-                msgs.forEach(m => h.update(m));
+                msgs.forEach(m => { if (m !== undefined) h.update(m); });
                 return Uint8Array.from(h.digest());
             };
         }
-        if (!secp.utils.hmacSha256Sync) {
-            secp.utils.hmacSha256Sync = (key, ...msgs) => {
+        if (!secp.hashes.hmacSha256) {
+            secp.hashes.hmacSha256 = (key, ...msgs) => {
                 const h = crypto.createHmac('sha256', key);
-                msgs.forEach(m => h.update(m));
+                msgs.forEach(m => { if (m !== undefined) h.update(m); });
                 return Uint8Array.from(h.digest());
             };
         }
@@ -481,7 +483,7 @@ exports.nostrAuth = functionsV1.https.onCall(async (data, context) => {
 
         let valid = false;
         try {
-            valid = secp.schnorr.verifySync(sigBytes, Buffer.from(eventId, 'hex'), pubkeyBytes);
+            valid = secp.schnorr.verify(sigBytes, Buffer.from(eventId, 'hex'), pubkeyBytes);
         } catch(e1) { /* falls through to !valid throw below */ }
 
         if (!valid) {
@@ -611,18 +613,20 @@ exports.lnAuthCallback = functionsV1.https.onRequest(async (req, res) => {
         const secp = require('@noble/secp256k1');
         const crypto2 = require('crypto');
 
-        // Required for @noble/secp256k1 v1.x on Node 22+
-        if (!secp.utils.sha256Sync) {
-            secp.utils.sha256Sync = (...msgs) => {
+        // @noble/secp256k1 v3 takes its sync hashes from secp.hashes (v1 used
+        // secp.utils.sha256Sync / hmacSha256Sync). v3 may pass a second,
+        // undefined argument, which hash.update rejects, so skip it.
+        if (!secp.hashes.sha256) {
+            secp.hashes.sha256 = (...msgs) => {
                 const h = crypto2.createHash('sha256');
-                msgs.forEach(m => h.update(m));
+                msgs.forEach(m => { if (m !== undefined) h.update(m); });
                 return Uint8Array.from(h.digest());
             };
         }
-        if (!secp.utils.hmacSha256Sync) {
-            secp.utils.hmacSha256Sync = (key, ...msgs) => {
+        if (!secp.hashes.hmacSha256) {
+            secp.hashes.hmacSha256 = (key, ...msgs) => {
                 const h = crypto2.createHmac('sha256', key);
-                msgs.forEach(m => h.update(m));
+                msgs.forEach(m => { if (m !== undefined) h.update(m); });
                 return Uint8Array.from(h.digest());
             };
         }
@@ -637,9 +641,15 @@ exports.lnAuthCallback = functionsV1.https.onRequest(async (req, res) => {
             return res.json({ status: 'ERROR', reason: 'Invalid signature format' });
         }
 
-        // Verify using secp256k1
-        const sigObj = new secp.Signature(parsed.r, parsed.s);
-        const valid = secp.verify(sigObj, k1Bytes, keyBytes);
+        // Verify using secp256k1. v3 takes a 64-byte compact signature
+        // (Signature instances are rejected) and hashes the message unless
+        // prehash is false. LNURL-auth signs the k1 bytes as the digest, which
+        // is what v1 verified, so pass the compact r||s with prehash: false.
+        const compactSig = Buffer.concat([
+            Buffer.from(parsed.r.toString(16).padStart(64, '0'), 'hex'),
+            Buffer.from(parsed.s.toString(16).padStart(64, '0'), 'hex'),
+        ]);
+        const valid = secp.verify(compactSig, k1Bytes, keyBytes, { prehash: false });
 
         if (!valid) {
             return res.json({ status: 'ERROR', reason: 'Invalid signature' });
