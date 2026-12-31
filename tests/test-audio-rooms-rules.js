@@ -66,6 +66,27 @@ async function main() {
         await setDoc(doc(d, 'audio_room_limits', 'react_adult1'), { count: 1 });
         await setDoc(doc(d, 'audio_room_bans', 'room1_gone1'), { uid: 'gone1' });
         await setDoc(doc(d, 'config', 'audioRooms'), { enabled: false });
+        await setDoc(doc(d, 'users', 'outsider1'), { username: 'outsider1', over18: true });
+        await setDoc(doc(d, 'users', 'left1'), { username: 'left1', over18: true });
+        await setDoc(doc(d, 'audio_rooms', 'room1', 'participants', 'left1'), { uid: 'left1', role: 'listener', present: false, removed: false });
+        await setDoc(doc(d, 'audio_room_media', 'room1__adult1'), { roomId: 'room1', uid: 'adult1', cfSessionId: 'sessX' });
+        const probes = {
+            bandTeen: { over18: true, ageBand: 'teen' },
+            teenFlag: { over18: true, teen: true },
+            labelKids: { over18: true, accountType: 'kids' },
+            classroomSeat: { over18: true, classroomSeat: true },
+            familySeat: { over18: true, familySeat: true },
+            student: { over18: true, isStudent: true },
+            bandAdult: { over18: true, ageBand: 'adult' },
+        };
+        for (const k of Object.keys(probes)) {
+            await setDoc(doc(d, 'users', k), Object.assign({ username: k }, probes[k]));
+            await setDoc(doc(d, 'audio_rooms', 'room1', 'participants', k), { uid: k, role: 'listener', present: true, removed: false });
+        }
+        await setDoc(doc(d, 'users', 'anonGuest'), { over18: true });
+        await setDoc(doc(d, 'audio_rooms', 'room1', 'participants', 'anonGuest'), { uid: 'anonGuest', role: 'listener', present: true });
+        await setDoc(doc(d, 'users', 'anonNamed'), { over18: true, username: 'anonNamed' });
+        await setDoc(doc(d, 'audio_rooms', 'room1', 'participants', 'anonNamed'), { uid: 'anonNamed', role: 'listener', present: true });
     });
     const adult = env.authenticatedContext('adult1').firestore();
     const listener = env.authenticatedContext('adult2').firestore();
@@ -118,6 +139,33 @@ async function main() {
         await assertFails(deleteDoc(doc(gone, 'audio_room_bans', 'room1_gone1')));
         await assertFails(getDoc(doc(adult, 'config', 'audioRooms')));
         await assertFails(setDoc(doc(adult, 'config', 'audioRooms'), { enabled: true }));
+    });
+    await check('M1: adults who are not in the room cannot read the room or participants', async function () {
+        const outsider = env.authenticatedContext('outsider1').firestore();
+        const left = env.authenticatedContext('left1').firestore();
+        await assertFails(getDoc(doc(outsider, 'audio_rooms', 'room1')));
+        await assertFails(getDocs(collection(outsider, 'audio_rooms', 'room1', 'participants')));
+        await assertFails(getDoc(doc(outsider, 'audio_rooms', 'room1', 'participants', 'adult1')));
+        await assertFails(getDoc(doc(left, 'audio_rooms', 'room1')));
+        await assertFails(getDocs(collection(left, 'audio_rooms', 'room1', 'participants')));
+        await assertFails(getDoc(doc(gone, 'audio_rooms', 'room1', 'participants', 'adult1')));
+        await assertFails(getDocs(collection(adult, 'audio_rooms')));
+    });
+    await check('M1: Cloudflare session ids live in a server-only collection', async function () {
+        await assertFails(getDoc(doc(adult, 'audio_room_media', 'room1__adult1')));
+        await assertFails(getDoc(doc(listener, 'audio_room_media', 'room1__adult1')));
+        await assertFails(setDoc(doc(adult, 'audio_room_media', 'room1__adult1'), { cfSessionId: 'x' }));
+    });
+    await check('M2: rules age check matches the server (band, teen, labels, seats, anonymous)', async function () {
+        for (const k of ['bandTeen', 'teenFlag', 'labelKids', 'classroomSeat', 'familySeat', 'student']) {
+            const c = env.authenticatedContext(k).firestore();
+            await assertFails(getDoc(doc(c, 'audio_rooms', 'room1')));
+            await assertFails(getDoc(doc(c, 'audio_rooms', 'room1', 'participants', 'adult1')));
+            await assertFails(getDoc(doc(c, 'audio_rooms', 'room1', 'reactions', 'r1')));
+        }
+        await assertSucceeds(getDoc(doc(env.authenticatedContext('bandAdult').firestore(), 'audio_rooms', 'room1')));
+        await assertFails(getDoc(doc(env.authenticatedContext('anonGuest', { firebase: { sign_in_provider: 'anonymous' } }).firestore(), 'audio_rooms', 'room1')));
+        await assertSucceeds(getDoc(doc(env.authenticatedContext('anonNamed', { firebase: { sign_in_provider: 'anonymous' } }).firestore(), 'audio_rooms', 'room1')));
     });
     await check('client cannot forge an audio room report', async function () {
         await assertFails(setDoc(doc(listener, 'reports', 'fake1'), { reporterUid: 'adult2', source: 'audio_room', serverWritten: true, roomId: 'room1' }));

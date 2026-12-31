@@ -24,6 +24,8 @@
 const crypto = require('crypto');
 const kidsAccount = require('../kids-account');
 const paidPremiumLifetime = require('./paidPremiumLifetime');
+const joinDate = require('./joinDate');
+const reservedNames = require('./reservedNames');
 
 const CUTOVER_MS = Date.parse('2027-01-03T05:00:00.000Z'); // 2027-01-03 00:00 ET
 
@@ -34,6 +36,7 @@ const COL = Object.freeze({
     sessions: 'audio_room_sessions',
     limits: 'audio_room_limits',
     bans: 'audio_room_bans',
+    media: 'audio_room_media', // server-only: Cloudflare session ids and track mids
     config: 'config',
     configDoc: 'audioRooms',
     users: 'users',
@@ -49,39 +52,45 @@ const COL = Object.freeze({
 const DEFAULTS = Object.freeze({
     maxLiveRooms: 5,
     maxParticipantsPerRoom: 100,
-    maxSpeakers: 10,
+    maxSpeakers: 6, // Scale cost guard: at most 6 active speakers (host included)
     maxCohosts: 3,
     maxRoomMinutes: 120,
     hostGraceSeconds: 120,
     staleParticipantSeconds: 90,
+    emptyRoomSeconds: 300,
     createsPerDay: 3,
     joinsPerMinute: 6,
     reactionsPerMinute: 10,
     reportsPerHour: 5,
     actionsPerMinute: 30,
     minAccountAgeHours: 24,
+    reactionsPerRoomPerMinute: 60,
+    handCooldownSeconds: 8,
 });
 const BOUNDS = Object.freeze({
     maxLiveRooms: [1, 50],
     maxParticipantsPerRoom: [2, 500],
-    maxSpeakers: [1, 30],
+    maxSpeakers: [1, 6],
     maxCohosts: [0, 10],
     maxRoomMinutes: [5, 240],
     hostGraceSeconds: [30, 900],
     staleParticipantSeconds: [30, 600],
+    emptyRoomSeconds: [60, 1800],
     createsPerDay: [1, 50],
     joinsPerMinute: [1, 60],
     reactionsPerMinute: [1, 60],
     reportsPerHour: [1, 50],
     actionsPerMinute: [5, 120],
     minAccountAgeHours: [0, 720],
+    reactionsPerRoomPerMinute: [1, 600],
+    handCooldownSeconds: [0, 60],
 });
 
 const TITLE_MIN = 3;
 const TITLE_MAX = 80;
 const NOTE_MAX = 300;
 const SDP_MAX = 64000;
-const JOIN_TOKEN_TTL_MS = 4 * 60 * 60 * 1000; // capped at the room's end time
+const JOIN_TOKEN_TTL_MS = 60 * 60 * 1000; // 1 hour, also capped at the room's end time // capped at the room's end time
 const REACTION_TTL_MS = 60 * 1000;
 const REACTIONS = Object.freeze(['👏', '🔥', '🧡', '😂', '👍', '🎉', '💯', '🤔']);
 const REPORT_REASONS = Object.freeze(['spam', 'harassment', 'hate', 'sexual', 'scam', 'violence', 'self_harm', 'minor_safety', 'other']);
@@ -153,8 +162,28 @@ function adultStatus(user) {
     const band = kidsAccount.ageBandOf(user);
     if (band && ['18+', 'adult', 'over18', '18plus'].indexOf(band) === -1) return { adult: false, why: 'under18' };
     if (user.teen === true || user.isTeen === true || user.minor === true) return { adult: false, why: 'under18' };
+    if (isSeatAccount(user)) return { adult: false, why: 'seat' };
     if (user.over18 === true || user.ageConfirmed18 === true) return { adult: true, why: '' };
     return { adult: false, why: 'unknown_age' };
+}
+
+// Classroom, family and student seats (paidPremiumLifetime CLASSROOM_* and
+// tctvCh22Gate SEAT_* lists). Refused regardless of date.
+const SEAT_BOOL_FLAGS = ['classroom', 'isClassroom', 'classroomMode', 'familySeat', 'classroomSeat', 'minorSeat',
+    'seat', 'isSeat', 'student', 'isStudent', 'family'];
+const SEAT_LABELS = ['classroom', 'student', 'school', 'family-classroom', 'family-child', 'seat', 'family-seat', 'classroom-seat', 'family'];
+function isSeatAccount(user) {
+    const u = user || {};
+    for (const f of SEAT_BOOL_FLAGS) if (u[f] === true) return true;
+    const labels = [u.accountType, u.planType, u.plan, u.role, u.mode, u.seatRole];
+    const mirror = (u.premium && typeof u.premium === 'object') ? u.premium : {};
+    labels.push(mirror.plan, mirror.planType);
+    if (mirror.family === true) return true;
+    for (const l of labels) {
+        const v = String(l || '').toLowerCase();
+        if (v && SEAT_LABELS.indexOf(v) !== -1) return true;
+    }
+    return false;
 }
 
 function bannedUser(user, ledger) {
@@ -164,21 +193,62 @@ function bannedUser(user, ledger) {
         || u.deleted === true || u.disabled === true;
 }
 
-function createdMs(user, authTimeSec) {
+// Spam/Abuse A1: signup writes `created`; `createdAt` is the legacy name.
+// Only those two are read, through the shared joinDate helper (other names
+// are not trusted join dates). Returns null when unknown.
+function createdMs(user, nowMs) {
     const u = user || {};
-    const c = u.createdAt || u.joinedAt || u.joinDate;
-    if (c && typeof c.toMillis === 'function') return c.toMillis();
-    if (typeof c === 'number' && Number.isFinite(c)) return c;
-    if (typeof c === 'string') { const p = Date.parse(c); if (Number.isFinite(p)) return p; }
-    if (typeof u.createdAtMs === 'number') return u.createdAtMs;
-    return null;
+    const a = joinDate.joinMillis(u.created, nowMs);
+    if (a != null) return a;
+    return joinDate.joinMillis(u.createdAt, nowMs);
 }
 
 function cleanTitle(raw) {
-    return String(raw == null ? '' : raw).replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
+    let t = String(raw == null ? '' : raw);
+    try { t = t.normalize('NFKC'); } catch (e) { /* keep raw */ }
+    // Drop control, invisible and text-direction characters (zero-width, bidi).
+    return t.replace(/[\p{Cc}\p{Cf}]/gu, ' ').replace(/\s+/g, ' ').trim();
 }
 
-const LINKISH = /(https?:|www\.|[a-z0-9-]+\.(com|net|org|io|xyz|app|me|co|quest|ly|gg|tv)\b|lnbc|bc1[a-z0-9]{10,}|@[a-z0-9_]+\.[a-z]|\b\d{3}[-.\s]\d{3}[-.\s]\d{4}\b)/i;
+// Spam/Abuse A3: fold a title so disguised links are caught by LINKISH.
+const CYRILLIC_LATIN = {
+    'а': 'a', 'е': 'e', 'о': 'o', 'р': 'p', 'с': 'c', 'у': 'y', 'х': 'x', 'і': 'i', 'ј': 'j', 'ѕ': 's',
+    'ԁ': 'd', 'м': 'm', 'т': 't', 'в': 'b', 'к': 'k', 'н': 'h', 'ӏ': 'l', 'ԛ': 'q', 'ԝ': 'w', 'ɡ': 'g',
+};
+function linkScanText(title) {
+    let t = String(title || '');
+    try { t = t.normalize('NFKC'); } catch (e) { /* keep */ }
+    t = t.replace(/[\p{Cf}]/gu, '');
+    t = t.replace(/[\u3002\uFF0E\u2024\uFE52\uFF61\u2027\u00B7]/g, '.');
+    let out = '';
+    for (const ch of t.toLowerCase()) out += CYRILLIC_LATIN[ch] || ch;
+    out = out.replace(/\s*[\[\(\{]\s*(?:\.|dot)\s*[\]\)\}]\s*/g, '.');
+    out = out.replace(/\s+dot\s+/g, '.');
+    out = out.replace(/\s*\.\s*/g, '.');
+    return out;
+}
+
+// Spam/Abuse A2: staff / brand impersonation in room titles.
+const TITLE_RESERVED_CONTAINS = ['nacho', 'admin', 'moderator', 'official', 'support', 'staff', 'satoshi', 'needcreations', 'bitcoinquest'];
+const TITLE_RESERVED_WORDS = ['mod', 'phil', 'rufus', 'bq', '603btc', 'system'];
+function reservedTitle(title) {
+    const scan = linkScanText(title);
+    const words = scan.split(/[^\p{L}\p{N}@$|!]+/u).filter(Boolean);
+    const foldedWords = words.map(function (w) { return reservedNames.foldName(w); });
+    const joined = foldedWords.join('');
+    for (let i = 0; i < TITLE_RESERVED_CONTAINS.length; i++) {
+        if (joined.indexOf(TITLE_RESERVED_CONTAINS[i]) !== -1) return true;
+    }
+    // Two-word brand spellings: "bitcoin quest", "need creations".
+    for (let i = 0; i < foldedWords.length; i++) {
+        if (TITLE_RESERVED_WORDS.indexOf(foldedWords[i]) !== -1) return true;
+        if (reservedNames.isExactReservedStaffName(words[i])) return true;
+    }
+    return false;
+}
+
+const LINKISH = /(https?:|www\.|lnurl|[a-z0-9-]+\.(com|net|org|io|xyz|app|me|co|quest|ly|gg|tv|live|link|site|online|info|dev|to|cc|fm|cash)\b|lnbc|bc1[a-z0-9]{10,}|@[a-z0-9_]+\.[a-z]|\b\d{3}[-.\s]\d{3}[-.\s]\d{4}\b)/i;
+function hasLink(text) { return LINKISH.test(text) || LINKISH.test(linkScanText(text)); }
 
 function sha256(s) {
     return crypto.createHash('sha256').update(String(s)).digest('hex');
@@ -243,6 +313,7 @@ function makeCloudflareSfu(opts) {
         newTracks: function (sid, body) { return call('POST', '/sessions/' + encodeURIComponent(sid) + '/tracks/new', body); },
         renegotiate: function (sid, body) { return call('PUT', '/sessions/' + encodeURIComponent(sid) + '/renegotiate', body); },
         closeTracks: function (sid, body) { return call('PUT', '/sessions/' + encodeURIComponent(sid) + '/tracks/close', body); },
+        getSession: function (sid) { return call('GET', '/sessions/' + encodeURIComponent(sid), null); },
     };
 }
 
@@ -258,7 +329,7 @@ function createAudioRoomHandlers(deps) {
     const nowFn = d.now || Date.now;
     const cutoverMs = Number.isFinite(Number(d.cutoverMs)) && d.cutoverMs != null ? Number(d.cutoverMs) : CUTOVER_MS;
     const sfu = d.sfu || makeCloudflareSfu({});
-    const isGuest = d.isGuest || (async function () { return false; });
+    const isGuest = d.isGuest || (async function (context) { return isAnonymousToken(context); });
     const moderateText = d.moderateText || function () { return { clean: true }; };
     const scanSeed = d.scanSeed || function () { return false; };
     const sendMail = d.sendMail || null;
@@ -298,7 +369,15 @@ function createAudioRoomHandlers(deps) {
         if (!userSnap.exists) throw fail('permission-denied', 'Account not found.', 'no_account');
         const user = userSnap.data() || {};
         const ledger = ledgerSnap.exists ? (ledgerSnap.data() || {}) : {};
-        if (isAnonymousToken(context) && !hasUsername(user)) throw fail('permission-denied', 'Sign in with an account to use audio rooms.', 'guest');
+        // Guest check through the shared guestGate (isGuestCaller): an
+        // anonymous sign-in with no linked provider. Username accounts are
+        // anonymous sign-ins too (RLDA-57), so, as confirmAge18 does, an
+        // anonymous account with a reserved username is not a bare guest.
+        if (isAnonymousToken(context)) {
+            let guest = true;
+            try { guest = (await isGuest(context)) === true; } catch (e) { guest = true; }
+            if (guest && !hasUsername(user)) throw fail('permission-denied', 'Sign in with an account to use audio rooms.', 'guest');
+        }
         if (!hasUsername(user)) throw fail('permission-denied', 'Pick a username first.', 'no_username');
         if (bannedUser(user, ledger)) throw fail('permission-denied', 'This account cannot use audio rooms.', 'banned');
         if (lockSnap.exists && (lockSnap.data() || {}).locked === true) throw fail('permission-denied', 'This account is locked.', 'locked');
@@ -370,14 +449,64 @@ function createAudioRoomHandlers(deps) {
         return sids;
     }
 
-    // Best effort: close the microphone track on Cloudflare so a muted or
-    // removed speaker stops sending even if their client ignores the change.
-    async function closePublished(part) {
-        const p = part || {};
-        if (!p.cfSessionId || !p.publishedMid) return;
+    function mediaRef(roomId, uid) {
+        return db.collection(COL.media).doc(roomId + '__' + uid);
+    }
+    async function readMedia(roomId, uid) {
+        const snap = await mediaRef(roomId, uid).get();
+        return snap.exists ? (snap.data() || {}) : null;
+    }
+
+    // Best effort: close every track (published mic and subscribed incoming
+    // audio) on a Cloudflare session, so a removed, muted or ended client
+    // stops hearing and sending even if it ignores the app.
+    async function closeAllTracks(sid, knownMids) {
+        if (!sid) return false;
+        const mids = new Set((knownMids || []).filter(Boolean).map(String));
+        if (typeof sfu.getSession === 'function') {
+            try {
+                const info = await sfu.getSession(sid);
+                ((info && info.tracks) || []).forEach(function (t) {
+                    if (t && t.mid != null && t.status !== 'inactive') mids.add(String(t.mid));
+                });
+            } catch (e) { /* fall back to known mids */ }
+        }
+        if (!mids.size) return false;
         try {
-            await sfu.closeTracks(p.cfSessionId, { tracks: [{ mid: String(p.publishedMid) }], force: true });
+            await sfu.closeTracks(sid, { tracks: Array.from(mids).map(function (mid) { return { mid: mid }; }), force: true });
+            return true;
+        } catch (e) { return false; }
+    }
+    function knownMids(media) {
+        const m = media || {};
+        return [m.publishedMid, m.lastPublishedMid].concat(Array.isArray(m.subscribedMids) ? m.subscribedMids : []);
+    }
+    // Close and forget one participant's current SFU session.
+    async function closeParticipantSession(roomId, uid) {
+        const media = await readMedia(roomId, uid);
+        if (!media) return false;
+        const closed = await closeAllTracks(media.cfSessionId, knownMids(media));
+        await mediaRef(roomId, uid).delete();
+        return closed;
+    }
+    // Close only the published mic (mute, demotion), keep listening.
+    async function closePublishedMic(roomId, uid) {
+        const media = await readMedia(roomId, uid);
+        if (!media || !media.cfSessionId || !media.publishedMid) return;
+        try {
+            await sfu.closeTracks(media.cfSessionId, { tracks: [{ mid: String(media.publishedMid) }], force: true });
         } catch (e) { /* best effort */ }
+        await mediaRef(roomId, uid).set({ publishedMid: null, lastPublishedMid: String(media.publishedMid) }, { merge: true });
+    }
+    // Close every SFU session in a room (room end, host deletion).
+    async function closeRoomSessions(roomId) {
+        const snap = await db.collection(COL.media).where('roomId', '==', roomId).get();
+        for (const doc of snap.docs) {
+            const m = doc.data() || {};
+            await closeAllTracks(m.cfSessionId, knownMids(m));
+            await doc.ref.delete();
+        }
+        return snap.size;
     }
 
     function publicRoom(id, r, nowMs) {
@@ -407,6 +536,7 @@ function createAudioRoomHandlers(deps) {
             return true;
         });
         if (!ended) return false;
+        await closeRoomSessions(roomId);
         const sessions = await db.collection(COL.sessions).where('roomId', '==', roomId).get();
         if (!sessions.empty) {
             const batch = db.batch();
@@ -442,9 +572,25 @@ function createAudioRoomHandlers(deps) {
             anyMod = true;
             modSeen = Math.max(modSeen, Number(p.lastSeenMs) || 0);
         });
+        // Scale cost guard: a room with nobody present closes after
+        // emptyRoomSeconds. emptySinceMs is set when the last person leaves.
+        let presentCount = 0;
+        mods.forEach(function () { presentCount++; });
+        if (presentCount === 0) {
+            const emptySince = Number(room.emptySinceMs) || 0;
+            if (!emptySince) {
+                await roomRef(roomId).update({ emptySinceMs: nowMs });
+            } else if (nowMs - emptySince > cfg.emptyRoomSeconds * 1000) {
+                await endRoomInternal(roomId, 'empty', nowMs);
+                return null;
+            }
+        } else if (room.emptySinceMs) {
+            await roomRef(roomId).update({ emptySinceMs: null });
+        }
         const graceMs = cfg.hostGraceSeconds * 1000;
         const since = anyMod ? modSeen : (Number(room.createdAtMs) || 0);
-        if (nowMs - since > graceMs) {
+        // An empty room uses the longer empty-room timer above instead.
+        if (presentCount > 0 && nowMs - since > graceMs) {
             await endRoomInternal(roomId, 'no_host', nowMs);
             return null;
         }
@@ -530,41 +676,51 @@ function createAudioRoomHandlers(deps) {
         if (title.length < TITLE_MIN || title.length > TITLE_MAX) {
             throw fail('invalid-argument', 'Give the room a title of ' + TITLE_MIN + ' to ' + TITLE_MAX + ' characters.', 'bad_title');
         }
-        if (LINKISH.test(title) || /[<>]/.test(title)) throw fail('invalid-argument', 'Room titles cannot include links or contact details.', 'bad_title');
+        if (hasLink(title) || /[<>]/.test(title)) throw fail('invalid-argument', 'Room titles cannot include links or contact details.', 'bad_title');
+        if (reservedTitle(title)) throw fail('invalid-argument', 'Room titles cannot use staff or official names.', 'reserved_title');
         if (scanSeed(title)) throw fail('invalid-argument', 'That title cannot be used.', 'bad_title');
         const mod = moderateText(title, { strict: true }) || {};
         if (mod.clean === false) throw fail('invalid-argument', 'That title cannot be used.', 'bad_title');
         let topic = '';
         if (body.topic != null && body.topic !== '') {
             topic = cleanTitle(body.topic);
-            if (g.cfg.topics.length ? g.cfg.topics.indexOf(topic) === -1 : (topic.length > 40 || LINKISH.test(topic))) {
+            if (g.cfg.topics.length ? g.cfg.topics.indexOf(topic) === -1 : (topic.length > 40 || hasLink(topic) || reservedTitle(topic))) {
                 throw fail('invalid-argument', 'Pick a topic from the list.', 'bad_topic');
             }
         }
-        const created = createdMs(g.user);
-        if (g.cfg.minAccountAgeHours > 0 && created != null && g.nowMs - created < g.cfg.minAccountAgeHours * 3600 * 1000) {
+        const created = createdMs(g.user, g.nowMs);
+        // Unknown join date counts as too new (fail closed).
+        if (g.cfg.minAccountAgeHours > 0 && (created == null || g.nowMs - created < g.cfg.minAccountAgeHours * 3600 * 1000)) {
             throw fail('permission-denied', 'New accounts can join rooms, but can start one after a day.', 'account_too_new');
         }
         if (!(await chargeRate('create', g.uid, g.cfg.createsPerDay, 24 * 3600 * 1000, g.nowMs))) {
             throw fail('resource-exhausted', 'You started several rooms today. Try again tomorrow.', 'create_rate');
         }
-        const live = await db.collection(COL.rooms).where('status', '==', 'live').limit(60).get();
-        let liveCount = 0;
-        for (const doc of live.docs) {
-            const r = doc.data() || {};
-            if (r.hostUid === g.uid) {
-                const still = await refreshRoom(doc.id, g.nowMs, g.cfg);
-                if (still) throw fail('failed-precondition', 'You already have a live room. End it before starting another.', 'already_hosting');
-                continue;
-            }
-            if (await refreshRoom(doc.id, g.nowMs, g.cfg)) liveCount++;
-        }
-        if (liveCount >= g.cfg.maxLiveRooms) throw fail('resource-exhausted', 'Too many rooms are live right now. Try again later.', 'room_cap');
+        // Refresh stale rooms first (time limit, empty, no host) so they do
+        // not count toward the cap.
+        const liveBefore = await db.collection(COL.rooms).where('status', '==', 'live').limit(60).get();
+        for (const doc of liveBefore.docs) await refreshRoom(doc.id, g.nowMs, g.cfg);
 
         const roomId = crypto.randomBytes(9).toString('base64url');
         const name = String(g.user.username).trim().slice(0, 40);
-        const batch = db.batch();
-        batch.create(roomRef(roomId), {
+        // Cost guard: the live-room cap (config/audioRooms.maxLiveRooms,
+        // default 5) is checked inside a transaction that also writes the
+        // lock doc audio_room_limits/live_rooms, so concurrent creates
+        // serialize on it and cannot both slip past the cap.
+        const lockRef = db.collection(COL.limits).doc('live_rooms');
+        await db.runTransaction(async function (tx) {
+            await tx.get(lockRef);
+            const live = await tx.get(db.collection(COL.rooms).where('status', '==', 'live').limit(60));
+            let liveCount = 0;
+            for (const doc of live.docs) {
+                const r = doc.data() || {};
+                if (g.nowMs >= (Number(r.endsAtMs) || 0)) continue;
+                if (r.hostUid === g.uid) throw fail('failed-precondition', 'You already have a live room. End it before starting another.', 'already_hosting');
+                liveCount++;
+            }
+            if (liveCount >= g.cfg.maxLiveRooms) throw fail('resource-exhausted', 'All rooms are full, try again soon.', 'room_cap');
+            tx.set(lockRef, { lastCreateAtMs: g.nowMs, liveCount: liveCount + 1 });
+            tx.create(roomRef(roomId), {
             title: title,
             topic: topic,
             hostUid: g.uid,
@@ -576,8 +732,8 @@ function createAudioRoomHandlers(deps) {
             speakerCount: 1,
             recording: false,
             phase: 1,
-        });
-        batch.set(partRef(roomId, g.uid), {
+            });
+            tx.set(partRef(roomId, g.uid), {
             uid: g.uid,
             username: name,
             role: 'host',
@@ -587,8 +743,8 @@ function createAudioRoomHandlers(deps) {
             mutedByMod: false,
             joinedAtMs: g.nowMs,
             lastSeenMs: g.nowMs,
+            });
         });
-        await batch.commit();
         return { roomId: roomId, role: 'host', room: publicRoom(roomId, { title: title, topic: topic, hostName: name, status: 'live', participantCount: 1, speakerCount: 1, createdAtMs: g.nowMs, endsAtMs: g.nowMs + g.cfg.maxRoomMinutes * 60 * 1000 }, g.nowMs) };
     }
 
@@ -632,24 +788,22 @@ function createAudioRoomHandlers(deps) {
                 mutedByMod: p && role !== 'listener' ? p.mutedByMod === true : false,
                 joinedAtMs: rejoining ? (Number(p.joinedAtMs) || g.nowMs) : g.nowMs,
                 lastSeenMs: g.nowMs,
-                cfSessionId: null,
-                publishedMid: null,
             };
             tx.set(partRef(roomId, g.uid), next, { merge: true });
             if (!rejoining) {
                 const upd = { participantCount: count + 1 };
+                if (r.emptySinceMs) upd.emptySinceMs = null;
                 if (canPublishRole(role)) upd.speakerCount = (Number(r.speakerCount) || 0) + 1;
                 tx.update(roomRef(roomId), upd);
             }
-            return { role: role, rejoining: rejoining, oldSession: p && p.cfSessionId ? String(p.cfSessionId) : '' };
+            return { role: role, rejoining: rejoining };
         });
 
         // A fresh token every join. Older tokens and SFU sessions for this
         // user in this room stop working.
-        await revokeSessions(roomId, g.uid, g.nowMs);
-        if (result.oldSession) {
-            try { await sfu.closeTracks(result.oldSession, { tracks: [], force: true }); } catch (e) { /* best effort */ }
-        }
+        const oldSids = await revokeSessions(roomId, g.uid, g.nowMs);
+        for (const old of oldSids) await closeAllTracks(old, []);
+        await mediaRef(roomId, g.uid).delete();
         let cf;
         try {
             cf = await sfu.newSession();
@@ -667,11 +821,12 @@ function createAudioRoomHandlers(deps) {
             createdAtMs: g.nowMs,
             expiresAtMs: expiresAtMs,
         });
-        await partRef(roomId, g.uid).set({ cfSessionId: cfSessionId }, { merge: true });
+        // Session id lives only in server-only collections, never on the
+        // client-readable participant doc.
+        await mediaRef(roomId, g.uid).set({ roomId: roomId, uid: g.uid, cfSessionId: cfSessionId, publishedMid: null, subscribedMids: [], updatedAtMs: g.nowMs });
         return {
             roomId: roomId,
             role: result.role,
-            sessionId: cfSessionId,
             joinToken: joinToken,
             expiresAtMs: expiresAtMs,
             room: publicRoom(roomId, room, g.nowMs),
@@ -703,11 +858,12 @@ function createAudioRoomHandlers(deps) {
             if (!partSnap.exists) return null;
             const p = partSnap.data() || {};
             if (p.present !== true) return p;
-            tx.set(partRef(roomId, uid), Object.assign({ present: false, leftAtMs: nowMs, handRaised: false, cfSessionId: null }, extra || {}), { merge: true });
+            tx.set(partRef(roomId, uid), Object.assign({ present: false, leftAtMs: nowMs, handRaised: false,  }, extra || {}), { merge: true });
             if (roomSnap.exists && (roomSnap.data() || {}).status === 'live') {
                 const r = roomSnap.data() || {};
                 const upd = { participantCount: Math.max(0, (Number(r.participantCount) || 0) - 1) };
                 if (canPublishRole(p.role)) upd.speakerCount = Math.max(0, (Number(r.speakerCount) || 0) - 1);
+                if (upd.participantCount === 0) upd.emptySinceMs = nowMs;
                 tx.update(roomRef(roomId), upd);
             }
             return p;
@@ -720,7 +876,7 @@ function createAudioRoomHandlers(deps) {
         const nowMs = nowFn();
         const p = await markLeft(roomId, uid, nowMs);
         await revokeSessions(roomId, uid, nowMs);
-        if (p) await closePublished(p);
+        if (p) await closeParticipantSession(roomId, uid);
         // The host leaving ends the room (co-hosts do not inherit it in v1).
         const snap = await roomRef(roomId).get();
         let ended = false;
@@ -734,7 +890,7 @@ function createAudioRoomHandlers(deps) {
         const m = await loadMembership(roomId, g.uid);
         if (!m.room) throw fail('not-found', 'Room not found.');
         const isAdmin = !!(context.auth.token && context.auth.token.admin === true);
-        if (!isAdmin && !(m.part && isModerator(m.part.role))) throw fail('permission-denied', 'Only the host or a co-host can end the room.', 'not_moderator');
+        if (!isAdmin && !(m.part && m.part.present === true && m.part.removed !== true && isModerator(m.part.role))) throw fail('permission-denied', 'Only the host or a co-host in the room can end it.', 'not_moderator');
         const ended = await endRoomInternal(roomId, isAdmin && !(m.part && isModerator(m.part.role)) ? 'admin_closed' : 'ended_by_host', g.nowMs);
         return { ended: ended };
     }
@@ -766,7 +922,14 @@ function createAudioRoomHandlers(deps) {
         }
         const raised = !(data && data.raised === false);
         if (raised && m.part.role !== 'listener') throw fail('failed-precondition', 'You can already speak.', 'not_listener');
-        await partRef(roomId, g.uid).set({ handRaised: raised, handRaisedAtMs: raised ? g.nowMs : null }, { merge: true });
+        // Spam/Abuse A5: a write that changes nothing is skipped, and real
+        // changes have a short cooldown so one listener cannot churn the roster.
+        if ((m.part.handRaised === true) === raised) return { handRaised: raised, unchanged: true };
+        const lastChange = Number(m.part.handChangedAtMs) || 0;
+        if (lastChange && g.nowMs - lastChange < g.cfg.handCooldownSeconds * 1000 && g.nowMs >= lastChange) {
+            throw fail('resource-exhausted', 'Please wait a moment before changing your hand.', 'hand_cooldown');
+        }
+        await partRef(roomId, g.uid).set({ handRaised: raised, handRaisedAtMs: raised ? g.nowMs : null, handChangedAtMs: g.nowMs }, { merge: true });
         return { handRaised: raised };
     }
 
@@ -847,10 +1010,10 @@ function createAudioRoomHandlers(deps) {
             const before = canPublishRole(t.role) ? 1 : 0;
             const after = canPublishRole(to) ? 1 : 0;
             if (before !== after) tx.update(roomRef(roomId), { speakerCount: Math.max(0, (Number(r.speakerCount) || 0) + after - before) });
-            if (before && !after) closePart = t;
+            if (before && !after) closePart = target;
             return to;
         });
-        if (closePart) await closePublished(closePart);
+        if (closePart) await closePublishedMic(roomId, closePart);
         return role;
     }
 
@@ -882,7 +1045,7 @@ function createAudioRoomHandlers(deps) {
         if (t.role === 'cohost' && m.part.role !== 'host') throw fail('permission-denied', 'Only the host can mute a co-host.', 'host_only');
         if (!canPublishRole(t.role)) throw fail('failed-precondition', 'That player is a listener.', 'not_speaker');
         await partRef(roomId, target).set({ mutedByMod: muted, mutedBy: muted ? g.uid : null, mutedAtMs: muted ? g.nowMs : null }, { merge: true });
-        if (muted) await closePublished(t);
+        if (muted) await closePublishedMic(roomId, target);
         return { mutedByMod: muted };
     }
 
@@ -904,7 +1067,7 @@ function createAudioRoomHandlers(deps) {
         if (!t) await partRef(roomId, target).set({ uid: target, present: false, removed: true, removedBy: g.uid, removedAtMs: g.nowMs }, { merge: true });
         await db.collection(COL.bans).doc(roomId + '_' + target).set({ roomId: roomId, uid: target, by: g.uid, atMs: g.nowMs });
         await revokeSessions(roomId, target, g.nowMs);
-        if (t) await closePublished(t);
+        await closeParticipantSession(roomId, target);
         return { removed: true };
     }
 
@@ -919,6 +1082,19 @@ function createAudioRoomHandlers(deps) {
         if (!(await chargeRate('react', g.uid, g.cfg.reactionsPerMinute, 60 * 1000, g.nowMs))) {
             throw fail('resource-exhausted', 'Easy on the reactions.', 'reaction_rate');
         }
+        // Spam/Abuse A6: per-room reactions-per-minute budget.
+        const roomRateRef = db.collection(COL.limits).doc('react_room_' + roomId);
+        const roomOk = await db.runTransaction(async function (tx) {
+            const snap = await tx.get(roomRateRef);
+            const p = snap.exists ? (snap.data() || {}) : {};
+            let start = Number(p.windowStartMs);
+            let count = Math.max(0, Math.floor(Number(p.count) || 0));
+            if (!Number.isFinite(start) || g.nowMs - start >= 60 * 1000 || g.nowMs < start) { start = g.nowMs; count = 0; }
+            if (count >= g.cfg.reactionsPerRoomPerMinute) return false;
+            tx.set(roomRateRef, { roomId: roomId, windowStartMs: start, count: count + 1, updatedAtMs: g.nowMs });
+            return true;
+        });
+        if (!roomOk) throw fail('resource-exhausted', 'Lots of reactions right now. Try again in a minute.', 'reaction_room_rate');
         const ref = roomRef(roomId).collection(COL.reactions).doc();
         await ref.set({
             uid: g.uid,
@@ -956,10 +1132,21 @@ function createAudioRoomHandlers(deps) {
             const t = await partRef(roomId, reportedUid).get();
             if (!t.exists) throw fail('invalid-argument', 'That player was not in this room.', 'not_member');
         }
+        // Spam/Abuse A7: one open report per reporter, room and target per hour.
+        const dupKey = crypto.createHash('sha256').update(uid + '|' + roomId + '|' + (kind === 'speaker' ? reportedUid : 'room')).digest('hex').slice(0, 40);
+        const dupRef = db.collection(COL.limits).doc('report_dup_' + dupKey);
+        const dupSnap = await dupRef.get();
+        if (dupSnap.exists) {
+            const last = Number((dupSnap.data() || {}).atMs) || 0;
+            if (last && nowMs - last < 3600 * 1000 && nowMs >= last) {
+                throw fail('already-exists', 'You already reported this in the last hour. The team has it.', 'duplicate_report');
+            }
+        }
         if (!(await chargeRate('report', uid, DEFAULTS.reportsPerHour, 3600 * 1000, nowMs))) {
             throw fail('resource-exhausted', 'You sent a lot of reports. Try again later.', 'report_rate');
         }
-        const urgent = body.urgent === true || URGENT_REASONS.indexOf(reason) !== -1;
+        // Spam/Abuse A4: urgency comes only from the allowlisted reason.
+        const urgent = URGENT_REASONS.indexOf(reason) !== -1;
         const reporter = userSnap.exists ? String((userSnap.data() || {}).username || '') : '';
         const parts = await roomRef(roomId).collection(COL.participants).limit(200).get();
         const roster = [];
@@ -999,6 +1186,7 @@ function createAudioRoomHandlers(deps) {
             createdAt: FV.serverTimestamp(),
             read: false,
         });
+        batch.set(dupRef, { atMs: nowMs, uid: uid, roomId: roomId });
         await batch.commit();
         await sendReportAlert({
             reportId: reportRef.id,
@@ -1008,35 +1196,74 @@ function createAudioRoomHandlers(deps) {
             reason: reason,
             urgent: urgent,
             nowMs: nowMs,
+            reporterUid: uid,
         });
         return { reported: true, reportId: reportRef.id, urgent: urgent };
     }
 
-    // Email alert to the team inbox. Global cap per hour across all audio
-    // room reports; skipped alerts are counted and named in the next email.
-    // Never throws: the report itself is already saved.
+    // Email alert to the team inbox. Each reporter gets at most
+    // mailMaxPerHour alert emails per hour, so one spammer cannot use up the
+    // budget for everyone else. A global cap (3x that) bounds total mail.
+    // When an alert is suppressed, one "more reports pending" notice is sent
+    // per window (global), so nothing is silently lost and the notice itself
+    // cannot flood. Urgent reports skip the per-reporter cap but still count
+    // toward the global cap. Never throws: the report is already saved.
     async function sendReportAlert(info) {
         if (typeof sendMail !== 'function') return { sent: false, why: 'no_transport' };
+        const globalMax = mailMaxPerHour * 3;
         try {
-            const ref = db.collection(COL.limits).doc('mail_global');
-            const gate = await db.runTransaction(async function (tx) {
-                const snap = await tx.get(ref);
-                const prev = snap.exists ? (snap.data() || {}) : {};
-                let start = Number(prev.windowStartMs);
-                let sent = Math.max(0, Math.floor(Number(prev.sent) || 0));
-                let suppressed = Math.max(0, Math.floor(Number(prev.suppressed) || 0));
-                if (!Number.isFinite(start) || info.nowMs - start >= 3600 * 1000 || info.nowMs < start) {
-                    start = info.nowMs;
-                    sent = 0;
+            const reporterRef = db.collection(COL.limits).doc('mail_reporter_' + String(info.reporterUid || 'unknown'));
+            const globalRef = db.collection(COL.limits).doc('mail_global');
+            const decision = await db.runTransaction(async function (tx) {
+                const [rSnap, gSnap] = await Promise.all([tx.get(reporterRef), tx.get(globalRef)]);
+                const rp = rSnap.exists ? (rSnap.data() || {}) : {};
+                const gp = gSnap.exists ? (gSnap.data() || {}) : {};
+                function fresh(start) {
+                    return !Number.isFinite(start) || info.nowMs - start >= 3600 * 1000 || info.nowMs < start;
                 }
-                if (sent >= mailMaxPerHour) {
-                    tx.set(ref, { windowStartMs: start, sent: sent, suppressed: suppressed + 1, updatedAtMs: info.nowMs });
-                    return { ok: false };
+                let rStart = Number(rp.windowStartMs);
+                let rSent = Math.max(0, Math.floor(Number(rp.sent) || 0));
+                if (fresh(rStart)) { rStart = info.nowMs; rSent = 0; }
+                let gStart = Number(gp.windowStartMs);
+                let gSent = Math.max(0, Math.floor(Number(gp.sent) || 0));
+                let suppressed = Math.max(0, Math.floor(Number(gp.suppressed) || 0));
+                let noticeSent = gp.noticeSent === true;
+                const windowRolled = fresh(gStart);
+                const pendingBefore = (windowRolled && gp.digestPending === true) ? suppressed : 0;
+                if (windowRolled) { gStart = info.nowMs; gSent = 0; suppressed = 0; noticeSent = false; }
+                const reporterCapped = !info.urgent && rSent >= mailMaxPerHour;
+                const globalCapped = gSent >= globalMax;
+                if (reporterCapped || globalCapped) {
+                    const sendNotice = !noticeSent;
+                    tx.set(reporterRef, { uid: String(info.reporterUid || ''), windowStartMs: rStart, sent: rSent, updatedAtMs: info.nowMs });
+                    tx.set(globalRef, { windowStartMs: gStart, sent: gSent, suppressed: suppressed + 1 + pendingBefore, noticeSent: true, digestPending: true, updatedAtMs: info.nowMs });
+                    return { ok: false, sendNotice: sendNotice, suppressed: suppressed + 1 + pendingBefore };
                 }
-                tx.set(ref, { windowStartMs: start, sent: sent + 1, suppressed: 0, updatedAtMs: info.nowMs });
-                return { ok: true, skippedBefore: suppressed };
+                tx.set(reporterRef, { uid: String(info.reporterUid || ''), windowStartMs: rStart, sent: rSent + 1, updatedAtMs: info.nowMs });
+                tx.set(globalRef, { windowStartMs: gStart, sent: gSent + 1, suppressed: suppressed, noticeSent: noticeSent, updatedAtMs: info.nowMs });
+                // Carry suppressed alerts from an earlier window that never
+                // got mentioned, so the next email that goes out names them.
+                return { ok: true, skippedBefore: suppressed + pendingBefore, carried: pendingBefore };
             });
-            if (!gate.ok) return { sent: false, why: 'mail_rate' };
+            if (!decision.ok) {
+                if (decision.sendNotice) {
+                    try {
+                    await sendMail({
+                        to: MAIL_TO,
+                        subject: 'Audio room reports: more reports pending',
+                        text: 'More reports pending: ' + decision.suppressed + ' audio room report alert(s) were not emailed because of the hourly email cap.\n'
+                            + 'Latest report id: ' + info.reportId + (info.urgent ? ' (URGENT)' : '') + '\n'
+                            + 'Review them in the admin reports queue.',
+                    });
+                    await globalRef.set({ noticeFailed: false, digestSentAtMs: info.nowMs }, { merge: true });
+                    } catch (e) {
+                        // Spam/Abuse A8: the sweep retries this notice once.
+                        await globalRef.set({ digestPending: true, noticeFailed: true }, { merge: true });
+                    }
+                    return { sent: false, why: 'mail_rate', notice: true };
+                }
+                return { sent: false, why: 'mail_rate', notice: false };
+            }
             const when = new Date(info.nowMs).toISOString();
             const lines = [
                 (info.urgent ? 'URGENT: ' : '') + 'An audio room ' + (info.kind === 'speaker' ? 'speaker' : 'room') + ' was reported.',
@@ -1046,17 +1273,80 @@ function createAudioRoomHandlers(deps) {
                 'Time: ' + when + ' (' + new Date(info.nowMs).toLocaleString('en-US', { timeZone: 'America/New_York' }) + ' ET)',
                 'Report id: ' + info.reportId,
             ];
-            if (gate.skippedBefore > 0) lines.push(gate.skippedBefore + ' earlier audio room report alert(s) were not emailed because of the hourly email cap. See the reports queue.');
+            if (decision.skippedBefore > 0) lines.push(decision.skippedBefore + ' earlier audio room report alert(s) were not emailed because of the hourly email cap. See the reports queue.');
             lines.push('Review it in the admin reports queue.');
-            await sendMail({
-                to: MAIL_TO,
-                subject: (info.urgent ? '[URGENT] ' : '') + 'Audio room report: ' + info.reason,
-                text: lines.join('\n'),
-            });
+            try {
+                await sendMail({
+                    to: MAIL_TO,
+                    subject: (info.urgent ? '[URGENT] ' : '') + 'Audio room report: ' + info.reason,
+                    text: lines.join('\n'),
+                });
+            } catch (e) {
+                console.warn('[audioRooms] report email failed:', e && e.message);
+                await queueFailedAlert(info);
+                return { sent: false, why: 'error' };
+            }
+            if (decision.carried > 0 || decision.skippedBefore > 0) await globalRef.set({ digestPending: false }, { merge: true });
             return { sent: true };
         } catch (e) {
             console.warn('[audioRooms] report email failed:', e && e.message);
             return { sent: false, why: 'error' };
+        }
+    }
+
+    // Spam/Abuse A8: an alert whose send failed is queued and retried once by
+    // the sweep, through the "more reports pending" digest.
+    async function queueFailedAlert(info) {
+        try {
+            const ref = db.collection(COL.limits).doc('mail_global');
+            await db.runTransaction(async function (tx) {
+                const snap = await tx.get(ref);
+                const p = snap.exists ? (snap.data() || {}) : {};
+                const failed = Array.isArray(p.failedAlerts) ? p.failedAlerts.slice(-19) : [];
+                failed.push({ reportId: String(info.reportId || ''), roomId: String(info.roomId || ''), urgent: info.urgent === true });
+                tx.set(ref, { failedAlerts: failed, digestPending: true }, { merge: true });
+            });
+        } catch (e) { /* the report itself is saved */ }
+    }
+
+    async function retryReportDigest() {
+        if (typeof sendMail !== 'function') return false;
+        const ref = db.collection(COL.limits).doc('mail_global');
+        const claimed = await db.runTransaction(async function (tx) {
+            const snap = await tx.get(ref);
+            if (!snap.exists) return null;
+            const p = snap.data() || {};
+            const failed = Array.isArray(p.failedAlerts) ? p.failedAlerts : [];
+            const suppressed = Math.max(0, Math.floor(Number(p.suppressed) || 0));
+            const start = Number(p.windowStartMs);
+            const nowMs = nowFn();
+            const windowOver = !Number.isFinite(start) || nowMs - start >= 3600 * 1000;
+            const suppressedDue = p.digestPending === true && suppressed > 0 && (windowOver || p.noticeFailed === true);
+            if (!failed.length && !suppressedDue) return null;
+            // Claim before sending so a failed retry is not retried again.
+            tx.set(ref, {
+                failedAlerts: [],
+                digestPending: suppressedDue ? false : p.digestPending === true,
+                noticeFailed: false,
+                suppressed: suppressedDue ? 0 : suppressed,
+                digestRetriedAtMs: nowMs,
+            }, { merge: true });
+            return { failed: failed, suppressed: suppressedDue ? suppressed : 0 };
+        });
+        if (!claimed) return false;
+        const lines = ['More reports pending: audio room report alerts that were not emailed.'];
+        if (claimed.suppressed > 0) lines.push(claimed.suppressed + ' alert(s) were held back by the hourly email cap.');
+        if (claimed.failed.length) {
+            lines.push(claimed.failed.length + ' alert email(s) failed to send:');
+            claimed.failed.forEach(function (f) { lines.push('- Report id: ' + f.reportId + ', room id: ' + f.roomId + (f.urgent ? ' (URGENT)' : '')); });
+        }
+        lines.push('Review them in the admin reports queue.');
+        try {
+            await sendMail({ to: MAIL_TO, subject: 'Audio room reports: more reports pending', text: lines.join('\n') });
+            return true;
+        } catch (e) {
+            console.warn('[audioRooms] report digest retry failed:', e && e.message);
+            return false;
         }
     }
 
@@ -1080,7 +1370,8 @@ function createAudioRoomHandlers(deps) {
         const op = typeof body.op === 'string' ? body.op : '';
         const session = await checkToken(g, body, roomId);
         const m = await requirePresent(g, roomId);
-        if (m.part.cfSessionId && m.part.cfSessionId !== session.cfSessionId) throw fail('permission-denied', 'Join the room again.', 'bad_token');
+        const media = await readMedia(roomId, g.uid);
+        if (!media || media.cfSessionId !== session.cfSessionId) throw fail('permission-denied', 'Join the room again.', 'bad_token');
         const sid = session.cfSessionId;
         if (!(await chargeRate('signal', g.uid, 120, 60 * 1000, g.nowMs))) {
             throw fail('resource-exhausted', 'Too many requests.', 'signal_rate');
@@ -1101,22 +1392,56 @@ function createAudioRoomHandlers(deps) {
                     sessionDescription: sd,
                     tracks: [{ location: 'local', mid: String(t.mid), trackName: 'mic-' + sha256(g.uid).slice(0, 16) }],
                 });
-                await partRef(roomId, g.uid).set({ publishedMid: String(t.mid) }, { merge: true });
+                await mediaRef(roomId, g.uid).set({ publishedMid: String(t.mid) }, { merge: true });
                 return { sessionDescription: out.sessionDescription || null, tracks: out.tracks || [], requiresImmediateRenegotiation: out.requiresImmediateRenegotiation === true };
             }
             if (op === 'subscribe') {
                 const want = Array.isArray(body.speakers) ? body.speakers.slice(0, 30) : [];
                 const tracks = [];
+                const pulled = [];
+                // Speakers this listener already pulls are skipped, so a retry
+                // for a speaker who published late does not pull duplicates.
+                const already = (media.subscribedSpeakers && typeof media.subscribedSpeakers === 'object') ? media.subscribedSpeakers : {};
                 for (const u of want) {
                     if (typeof u !== 'string' || !UID_RE.test(u) || u === g.uid) continue;
+                    if (already[u] != null) continue;
                     const ps = await partRef(roomId, u).get();
                     const p = ps.exists ? (ps.data() || {}) : null;
-                    if (!p || p.present !== true || !canPublishRole(p.role) || !p.cfSessionId || !p.publishedMid) continue;
-                    tracks.push({ location: 'remote', sessionId: String(p.cfSessionId), trackName: 'mic-' + sha256(u).slice(0, 16) });
+                    if (!p || p.present !== true || !canPublishRole(p.role)) continue;
+                    const pm = await readMedia(roomId, u);
+                    if (!pm || !pm.cfSessionId || !pm.publishedMid) continue;
+                    tracks.push({ location: 'remote', sessionId: String(pm.cfSessionId), trackName: 'mic-' + sha256(u).slice(0, 16) });
+                    pulled.push(u);
                 }
-                if (!tracks.length) return { tracks: [] };
+                if (!tracks.length) return { tracks: [], speakers: [] };
                 const out = await sfu.newTracks(sid, { tracks: tracks });
-                return { sessionDescription: out.sessionDescription || null, tracks: out.tracks || [], requiresImmediateRenegotiation: out.requiresImmediateRenegotiation === true };
+                const outTracks = (out && out.tracks) || [];
+                const newMids = outTracks.map(function (t) { return t && t.mid != null ? String(t.mid) : ''; }).filter(Boolean);
+                const bySpeaker = Object.assign({}, already);
+                const speakers = [];
+                pulled.forEach(function (u, i) {
+                    const t = outTracks[i];
+                    if (t && t.mid != null && !t.error) { bySpeaker[u] = String(t.mid); speakers.push({ uid: u, mid: String(t.mid) }); }
+                });
+                if (newMids.length) {
+                    const prev = Array.isArray(media.subscribedMids) ? media.subscribedMids.map(String) : [];
+                    await mediaRef(roomId, g.uid).set({ subscribedMids: Array.from(new Set(prev.concat(newMids))).slice(-60), subscribedSpeakers: bySpeaker }, { merge: true });
+                }
+                return { sessionDescription: out.sessionDescription || null, tracks: outTracks, speakers: speakers, requiresImmediateRenegotiation: out.requiresImmediateRenegotiation === true };
+            }
+            if (op === 'unsubscribe') {
+                // Drop pulled tracks of speakers who left, stepped down or were removed.
+                const drop = Array.isArray(body.speakers) ? body.speakers.slice(0, 30) : [];
+                const map = (media.subscribedSpeakers && typeof media.subscribedSpeakers === 'object') ? Object.assign({}, media.subscribedSpeakers) : {};
+                const mids = [];
+                drop.forEach(function (u) {
+                    if (typeof u === 'string' && map[u] != null) { mids.push(String(map[u])); delete map[u]; }
+                });
+                if (!mids.length) return { ok: true, closed: [] };
+                try { await sfu.closeTracks(sid, { tracks: mids.map(function (mid) { return { mid: mid }; }), force: true }); } catch (e) { /* best effort */ }
+                const prev = Array.isArray(media.subscribedMids) ? media.subscribedMids.map(String) : [];
+                await mediaRef(roomId, g.uid).set({ subscribedSpeakers: map, subscribedMids: prev.filter(function (m) { return mids.indexOf(m) === -1; }) }, { merge: true });
+                return { ok: true, closed: mids };
             }
             if (op === 'renegotiate') {
                 const sd = cleanSdp(body.sessionDescription, 'answer');
@@ -1124,9 +1449,9 @@ function createAudioRoomHandlers(deps) {
                 return { ok: true };
             }
             if (op === 'close') {
-                if (m.part.publishedMid) {
-                    await sfu.closeTracks(sid, { tracks: [{ mid: String(m.part.publishedMid) }], force: true });
-                    await partRef(roomId, g.uid).set({ publishedMid: null }, { merge: true });
+                if (media.publishedMid) {
+                    await sfu.closeTracks(sid, { tracks: [{ mid: String(media.publishedMid) }], force: true });
+                    await mediaRef(roomId, g.uid).set({ publishedMid: null }, { merge: true });
                 }
                 return { ok: true };
             }
@@ -1155,7 +1480,9 @@ function createAudioRoomHandlers(deps) {
                 }
             }
         }
-        return { ended: ended };
+        let digestRetried = false;
+        try { digestRetried = await retryReportDigest(); } catch (e) { digestRetried = false; }
+        return { ended: ended, digestRetried: digestRetried };
     }
 
     return {
@@ -1186,7 +1513,20 @@ function createAudioRoomHandlers(deps) {
 // - reports stay for moderation, with the uid and username replaced by the
 //   same deleted markers deleteAccount uses elsewhere
 // Idempotent. Uses direct writes, not the caller's batcher.
-async function cleanupAudioRoomsForAccount(db, uid, batcher) {
+async function closeAllTracksForDeletion(sfu, m) {
+    if (!sfu || !m || !m.cfSessionId) return;
+    const mids = new Set([m.publishedMid].concat(Array.isArray(m.subscribedMids) ? m.subscribedMids : []).filter(Boolean).map(String));
+    if (typeof sfu.getSession === 'function') {
+        try {
+            const info = await sfu.getSession(m.cfSessionId);
+            ((info && info.tracks) || []).forEach(function (t) { if (t && t.mid != null && t.status !== 'inactive') mids.add(String(t.mid)); });
+        } catch (e) { /* known mids only */ }
+    }
+    if (!mids.size) return;
+    try { await sfu.closeTracks(m.cfSessionId, { tracks: Array.from(mids).map(function (mid) { return { mid: mid }; }), force: true }); } catch (e) { /* best effort */ }
+}
+
+async function cleanupAudioRoomsForAccount(db, uid, batcher, sfu) {
     // deleteAccount's batcher works on the real SDK and on the deletion
     // unit-test fake, whose refs have no update()/delete().
     const drop = batcher && typeof batcher.remove === 'function'
@@ -1212,7 +1552,14 @@ async function cleanupAudioRoomsForAccount(db, uid, batcher) {
             await patch(doc.ref, { status: 'ended', endedAtMs: nowMs, endReason: 'host_deleted', participantCount: 0, speakerCount: 0 });
             out.roomsEnded++;
             const live = await db.collection(COL.sessions).where('roomId', '==', doc.id).get();
-            for (const s of live.docs) await drop(s.ref);
+            for (const s of live.docs) await s.ref.delete();
+            // Close every Cloudflare session in the room (listeners included).
+            const media = await db.collection(COL.media).where('roomId', '==', doc.id).get();
+            for (const md of media.docs) {
+                const m = md.data() || {};
+                await closeAllTracksForDeletion(sfu, m);
+                await drop(md.ref);
+            }
         }
         await patch(doc.ref, { hostUid: DELETED_UID, hostName: DELETED_LABEL });
     });
@@ -1233,6 +1580,7 @@ async function cleanupAudioRoomsForAccount(db, uid, batcher) {
         const room = roomSnap.exists ? (roomSnap.data() || {}) : null;
         if (room && room.status === 'live' && p.present === true) {
             const upd = { participantCount: Math.max(0, (Number(room.participantCount) || 0) - 1) };
+            if (upd.participantCount === 0) upd.emptySinceMs = nowMs;
             if (canPublishRole(p.role)) upd.speakerCount = Math.max(0, (Number(room.speakerCount) || 0) - 1);
             await patch(roomRef, upd);
         }
@@ -1244,6 +1592,10 @@ async function cleanupAudioRoomsForAccount(db, uid, batcher) {
         }
     }
 
+    await eachDoc(db.collection(COL.media).where('uid', '==', uid), async function (doc) {
+        await closeAllTracksForDeletion(sfu, doc.data() || {});
+        await drop(doc.ref);
+    });
     await eachDoc(db.collection(COL.sessions).where('uid', '==', uid), async function (doc) { await drop(doc.ref); out.sessions++; });
     await eachDoc(db.collection(COL.limits).where('uid', '==', uid), async function (doc) { await drop(doc.ref); out.limits++; });
     await eachDoc(db.collection(COL.bans).where('uid', '==', uid), async function (doc) { await drop(doc.ref); out.bans++; });
@@ -1277,7 +1629,11 @@ async function cleanupAudioRoomsForAccount(db, uid, batcher) {
 async function maskReport(doc, uid) {
     const r = doc.data() || {};
     const upd = {};
-    if (r.reporterUid === uid) { upd.reporterUid = DELETED_UID; upd.reporterName = DELETED_LABEL; }
+    if (r.reporterUid === uid) {
+        upd.reporterUid = DELETED_UID;
+        upd.reporterName = DELETED_LABEL;
+        if (typeof r.note === 'string' && r.note) upd.note = '';
+    }
     if (r.reportedUid === uid) { upd.reportedUid = DELETED_UID; upd.reportedName = DELETED_LABEL; }
     if (r.roomOwnerUid === uid) upd.roomOwnerUid = DELETED_UID;
     if (Array.isArray(r.contextMessages)) {
@@ -1308,5 +1664,6 @@ module.exports = {
     createAudioRoomHandlers: createAudioRoomHandlers,
     cleanupAudioRoomsForAccount: cleanupAudioRoomsForAccount,
     maskUid: maskUid,
+    isSeatAccount: isSeatAccount,
     MAIL_TO: MAIL_TO,
 };

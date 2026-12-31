@@ -1433,7 +1433,7 @@ async function purgeAccount({ db, bucket, authApi, uid, documentIdField, light }
     // tokens, rate limits and room bans, end rooms they host, and mask them
     // in kept audio room reports. See src/audioRooms.js.
     await batcher.flush();
-    await require('./audioRooms').cleanupAudioRoomsForAccount(db, uid, batcher);
+    await require('./audioRooms').cleanupAudioRoomsForAccount(db, uid, batcher, require('./audioRooms').makeCloudflareSfu({}));
 
     // Profile tree before the auth user. Cap subcollections stay until the
     // sign-in is gone, so a stopped call cannot reset them and keep the uid.

@@ -247,6 +247,24 @@
         }, 25000);
     }
 
+    // Scale cost guard: leave the room after the tab has been hidden for
+    // about 2 minutes. Coming back before then cancels the timer.
+    var HIDDEN_LEAVE_MS = 120000;
+    function onVisibilityChange() {
+        if (!state.roomId) return;
+        if (document.hidden) {
+            if (state.hiddenTimer) return;
+            state.hiddenTimer = setTimeout(function () {
+                state.hiddenTimer = null;
+                if (document.hidden && state.roomId) { toast('You left the audio room after the tab was in the background.'); leaveRoom(); }
+            }, HIDDEN_LEAVE_MS);
+        } else if (state.hiddenTimer) {
+            clearTimeout(state.hiddenTimer);
+            state.hiddenTimer = null;
+        }
+    }
+    if (typeof document.addEventListener === 'function') document.addEventListener('visibilitychange', onVisibilityChange);
+
     // ---------------------------------------------------------- WebRTC
     function signal(op, extra) {
         return call('audioRoomSignal', Object.assign({ roomId: state.roomId, joinToken: state.joinToken, op: op }, extra || {}));
@@ -255,6 +273,8 @@
         if (state.pc) try { state.pc.close(); } catch (e) {}
         state.pc = new RTCPeerConnection({ iceServers: state.iceServers });
         state.subscribed = {};
+        state.subMids = {};
+        clearTimeout(state.subRetry);
     }
     function waitIce(pc) {
         if (pc.iceGatheringState === 'complete') return Promise.resolve();
@@ -271,7 +291,33 @@
         a.srcObject = stream;
         a.autoplay = true;
         a.play().catch(function () {});
-        state.audioEls[ev.track.id] = a;
+        var mid = ev.transceiver && ev.transceiver.mid != null ? String(ev.transceiver.mid) : ev.track.id;
+        state.audioEls[mid] = a;
+        ev.track.addEventListener('ended', function () { dropAudio(mid); });
+    }
+    function dropAudio(mid) {
+        var a = state.audioEls[mid];
+        if (!a) return;
+        try { a.pause(); a.srcObject = null; } catch (e) {}
+        delete state.audioEls[mid];
+    }
+    function isSpeakerNow(u, me) {
+        var p = state.parts[u];
+        return u !== me && !!p && p.present && !p.removed && (p.role === 'host' || p.role === 'cohost' || p.role === 'speaker');
+    }
+    // Speakers we pulled who left, stepped down or were removed: stop their
+    // audio and close those tracks on the SFU.
+    function dropGoneSpeakers() {
+        if (!state.pc || !state.roomId) return Promise.resolve();
+        var me = firebase.auth().currentUser && firebase.auth().currentUser.uid;
+        var gone = Object.keys(state.subscribed).filter(function (u) { return !isSpeakerNow(u, me); });
+        if (!gone.length) return Promise.resolve();
+        gone.forEach(function (u) {
+            if (state.subMids[u] != null) dropAudio(state.subMids[u]);
+            delete state.subMids[u];
+            delete state.subscribed[u];
+        });
+        return signal('unsubscribe', { speakers: gone }).catch(function () {});
     }
 
     function toggleMic() {
@@ -318,21 +364,34 @@
     function subscribeSpeakers() {
         if (!state.pc || !state.roomId) return Promise.resolve();
         var me = firebase.auth().currentUser && firebase.auth().currentUser.uid;
+        if (state.subscribing) { state.subAgain = true; return Promise.resolve(); }
         var want = Object.keys(state.parts).filter(function (u) {
-            var p = state.parts[u];
-            return u !== me && p.present && (p.role === 'host' || p.role === 'cohost' || p.role === 'speaker') && !state.subscribed[u];
+            return isSpeakerNow(u, me) && !state.subscribed[u];
         });
-        if (!want.length || state.subscribing) return Promise.resolve();
+        if (!want.length) return dropGoneSpeakers();
         state.subscribing = true;
         var pc = state.pc;
         pc.ontrack = playTrack;
-        return signal('subscribe', { speakers: want }).then(function (r) {
-            if (!r || !r.sessionDescription) return;
-            want.forEach(function (u) { state.subscribed[u] = true; });
+        return dropGoneSpeakers().then(function () { return signal('subscribe', { speakers: want }); }).then(function (r) {
+            // Only speakers whose track was really pulled count as subscribed;
+            // one who has not published yet is retried below.
+            var got = (r && Array.isArray(r.speakers)) ? r.speakers : [];
+            got.forEach(function (x) { if (x && x.uid) { state.subscribed[x.uid] = true; state.subMids[x.uid] = String(x.mid); } });
+            if (!r || !r.sessionDescription || !got.length) return;
             return pc.setRemoteDescription(r.sessionDescription).then(function () { return pc.createAnswer(); })
                 .then(function (ans) { return pc.setLocalDescription(ans); })
                 .then(function () { return signal('renegotiate', { sessionDescription: { type: 'answer', sdp: pc.localDescription.sdp } }); });
-        }).catch(function () {}).then(function () { state.subscribing = false; });
+        }).catch(function () {}).then(function () {
+            state.subscribing = false;
+            var again = state.subAgain;
+            state.subAgain = false;
+            var missing = Object.keys(state.parts).some(function (u) { return isSpeakerNow(u, me) && !state.subscribed[u]; });
+            clearTimeout(state.subRetry);
+            if (again) return subscribeSpeakers();
+            // A speaker who has not published yet causes no roster change, so
+            // check again shortly until their track shows up.
+            if (missing && state.roomId) state.subRetry = setTimeout(function () { subscribeSpeakers(); }, 3000);
+        });
     }
 
     function leaveRoom() {
@@ -343,6 +402,8 @@
     function closePanel() {
         stopListening();
         clearInterval(state.heartbeat);
+        clearTimeout(state.subRetry);
+        if (state.hiddenTimer) { clearTimeout(state.hiddenTimer); state.hiddenTimer = null; }
         stopMic();
         if (state.pc) try { state.pc.close(); } catch (e) {}
         state.pc = null;

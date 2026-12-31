@@ -1689,22 +1689,72 @@ service cloud.firestore {
     }
     // Audio rooms, phase 1. Every write is server-side (audioRoom* callables),
     // so clients cannot create rooms, pick or change roles, clear a removal,
-    // raise hands for others, or post reactions directly. Signed-in players
-    // can read live-room state; the server decides who may join (18+).
-    // Server-only: audio_room_sessions (join tokens), audio_room_limits
-    // (rate limits), audio_room_bans (removed players), config/audioRooms.
-    // Mirrors audioRooms.adultStatus(): confirmed 18+ and no Kids/minor mark.
+    // raise hands for others, or post reactions directly.
+    // Reads (Red Team M1): only people currently in the room (present, not
+    // removed) or admins can read the room doc and its participant list.
+    // Discovery uses the audioRoomList callable, which returns a minimal
+    // listing (id, title, topic, host name, counts, times) and no roster.
+    // Server-only: audio_room_sessions (join tokens), audio_room_media
+    // (Cloudflare session ids and track mids), audio_room_limits (rate
+    // limits), audio_room_bans (removed players), config/audioRooms.
+    // Mirrors audioRooms.adultStatus() exactly (Red Team M2): confirmed 18+,
+    // no Kids flag/band/label, no under-18 or teen mark, no classroom, family
+    // or student seat, and not a bare anonymous guest (anonymous sign-in
+    // without a reserved username, as confirmAge18 treats it).
+    function arStr(u, k) {
+      return u.get(k, '') is string ? u.get(k, '').lower() : '';
+    }
+    function arKids(u) {
+      return u.get('isMinor', false) == true
+        || u.get('under13', false) == true
+        || u.get('kids', false) == true
+        || u.get('isKids', false) == true
+        || u.get('kidsMode', false) == true
+        || arStr(u, 'ageBand') in ['under13', 'minor', 'child', 'kids', 'kid']
+        || arStr(u, 'age_band') in ['under13', 'minor', 'child', 'kids', 'kid']
+        || arStr(u, 'accountType') in ['kids', 'kid', 'child', 'family-child', 'minor']
+        || arStr(u, 'planType') in ['kids', 'kid', 'child', 'family-child', 'minor']
+        || arStr(u, 'plan') in ['kids', 'kid', 'child', 'family-child', 'minor']
+        || arStr(u, 'role') in ['kids', 'kid', 'child', 'family-child', 'minor']
+        || arStr(u, 'mode') in ['kids', 'kid', 'child', 'family-child', 'minor'];
+    }
+    function arBand(u) {
+      return u.get('ageBand', '') is string && u.get('ageBand', '') != '' ? u.get('ageBand', '').lower()
+        : (u.get('age_band', '') is string ? u.get('age_band', '').lower() : '');
+    }
+    function arSeatLabel(v) {
+      return v in ['classroom', 'student', 'school', 'family-classroom', 'family-child', 'seat', 'family-seat', 'classroom-seat', 'family'];
+    }
+    function arSeat(u) {
+      let m = u.get('premium', {});
+      return u.get('classroom', false) == true || u.get('isClassroom', false) == true
+        || u.get('classroomMode', false) == true || u.get('familySeat', false) == true
+        || u.get('classroomSeat', false) == true || u.get('minorSeat', false) == true
+        || u.get('seat', false) == true || u.get('isSeat', false) == true
+        || u.get('student', false) == true || u.get('isStudent', false) == true
+        || u.get('family', false) == true
+        || arSeatLabel(arStr(u, 'accountType')) || arSeatLabel(arStr(u, 'planType'))
+        || arSeatLabel(arStr(u, 'plan')) || arSeatLabel(arStr(u, 'role'))
+        || arSeatLabel(arStr(u, 'mode')) || arSeatLabel(arStr(u, 'seatRole'))
+        || (m is map && (m.get('family', false) == true
+          || arSeatLabel(m.get('plan', '') is string ? m.get('plan', '').lower() : '')
+          || arSeatLabel(m.get('planType', '') is string ? m.get('planType', '').lower() : '')));
+    }
     function audioRoomAdult() {
       let u = get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+      let band = arBand(u);
       return request.auth != null
         && exists(/databases/$(database)/documents/users/$(request.auth.uid))
         && (u.get('over18', false) == true || u.get('ageConfirmed18', false) == true)
         && u.get('ageUnder18', false) != true
-        && u.get('isMinor', false) != true
-        && u.get('under13', false) != true
-        && u.get('kids', false) != true
-        && u.get('isKids', false) != true
-        && u.get('kidsMode', false) != true;
+        && !arKids(u)
+        && (band == '' || band in ['18+', 'adult', 'over18', '18plus'])
+        && u.get('teen', false) != true
+        && u.get('isTeen', false) != true
+        && u.get('minor', false) != true
+        && !arSeat(u)
+        && !(request.auth.token.firebase.sign_in_provider == 'anonymous'
+          && !(u.get('username', '') is string && u.get('username', '').size() > 0));
     }
     function audioRoomPresent(roomId) {
       return request.auth != null
@@ -1713,21 +1763,24 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/audio_rooms/$(roomId)/participants/$(request.auth.uid)).data.get('removed', false) != true;
     }
     match /audio_rooms/{roomId} {
-      allow read: if isAdmin() || audioRoomAdult();
+      allow read: if isAdmin() || (audioRoomPresent(roomId) && audioRoomAdult());
       allow write: if false;
 
       match /participants/{uid} {
-        allow read: if isAdmin() || audioRoomAdult();
+        allow read: if isAdmin() || (audioRoomPresent(roomId) && audioRoomAdult());
         allow write: if false;
       }
 
       // Reactions are short-lived; only people in the room see them.
       match /reactions/{reactionId} {
-        allow read: if isAdmin() || audioRoomPresent(roomId);
+        allow read: if isAdmin() || (audioRoomPresent(roomId) && audioRoomAdult());
         allow write: if false;
       }
     }
     match /audio_room_sessions/{tokenHash} {
+      allow read, write: if false;
+    }
+    match /audio_room_media/{docId} {
       allow read, write: if false;
     }
     match /audio_room_limits/{docId} {

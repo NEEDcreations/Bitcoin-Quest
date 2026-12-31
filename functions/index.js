@@ -10323,7 +10323,7 @@ Object.assign(exports, registerOnboarding({ db: db, admin: admin, functionsV1: f
 
 // Account deletion. Owner (recent sign-in) or admin. Admin SDK writes only.
 const { bindDeleteAccount } = require('./src/deleteAccount');
-const deleteAccountFns = bindDeleteAccount(functionsV1, admin, db, [deletionHmacSecret]);
+const deleteAccountFns = bindDeleteAccount(functionsV1, admin, db, [deletionHmacSecret, 'CF_REALTIME_APP_ID', 'CF_REALTIME_APP_SECRET']);
 exports.deleteAccount = deleteAccountFns.deleteAccount;
 
 const { bindEmailChange } = require('./src/emailChange');

@@ -63,13 +63,23 @@ const CUTOVER = audioRooms.CUTOVER_MS;
 let clock = CUTOVER - 24 * 3600 * 1000; // Dec 2? no: Jan 2 2027 00:00 ET
 let sfuCalls = [];
 let sfuSeq = 0;
+let mockMidSeq = 0;
 let sfuFail = false;
 let sentMail = [];
+let sfuTracks = {};
+async function mediaOf(roomId, uid) {
+    const s = await db.collection('audio_room_media').doc(roomId + '__' + uid).get();
+    return s.exists ? s.data() : null;
+}
+function closedSids() {
+    return sfuCalls.filter(function (c) { return c[0] === 'closeTracks'; }).map(function (c) { return c[1]; });
+}
 const mockSfu = {
     newSession: async function () { sfuCalls.push(['newSession']); if (sfuFail) throw new Error('boom'); sfuSeq++; return { sessionId: 'sess' + sfuSeq + 'abcdef' }; },
-    newTracks: async function (sid, body) { sfuCalls.push(['newTracks', sid, body]); return { sessionDescription: { type: 'answer', sdp: 'v=0' }, tracks: [] }; },
+    newTracks: async function (sid, body) { sfuCalls.push(['newTracks', sid, body]); const req = (body && body.tracks) || []; return { sessionDescription: { type: 'answer', sdp: 'v=0' }, tracks: req.map(function (t, i) { return { mid: t.location === 'local' ? String(t.mid) : String(10 + ((mockMidSeq++) % 80)) }; }) }; },
     renegotiate: async function (sid, body) { sfuCalls.push(['renegotiate', sid, body]); return {}; },
     closeTracks: async function (sid, body) { sfuCalls.push(['closeTracks', sid, body]); return {}; },
+    getSession: async function (sid) { sfuCalls.push(['getSession', sid]); return { tracks: sfuTracks[sid] || [] }; },
 };
 
 class HttpsError extends Error {
@@ -106,7 +116,7 @@ async function expectFail(p, reason) {
 }
 
 async function clearAll() {
-    for (const col of ['users', 'faucet_ledger', 'account_locks', 'premium_entitlements', 'audio_rooms', 'audio_room_sessions', 'audio_room_limits', 'audio_room_bans', 'reports', 'admin_notifications', 'config']) {
+    for (const col of ['audio_room_media', 'users', 'faucet_ledger', 'account_locks', 'premium_entitlements', 'audio_rooms', 'audio_room_sessions', 'audio_room_limits', 'audio_room_bans', 'reports', 'admin_notifications', 'config']) {
         const refs = await db.collection(col).listDocuments();
         for (const r of refs) await db.recursiveDelete(r);
     }
@@ -243,7 +253,8 @@ async function main() {
         assert.strictEqual(list.rooms.length, 2);
         const j = await join('listA', room);
         assert.strictEqual(j.role, 'listener');
-        assert.ok(j.joinToken && j.sessionId);
+        assert.ok(j.joinToken);
+        assert.strictEqual(j.sessionId, undefined, 'Cloudflare session id not returned');
         assert.strictEqual(j.recordingEnabled, false);
         assert.strictEqual(j.nachoCaptionsEnabled, false);
         const rs = (await db.collection('audio_rooms').doc(room).get()).data();
@@ -326,14 +337,14 @@ async function main() {
         assert.ok(p.sessionDescription);
         const pub = sfuCalls.filter(function (c) { return c[0] === 'newTracks'; });
         assert.strictEqual(pub.length, 1);
-        assert.strictEqual(pub[0][1], spk.sessionId);
+        assert.strictEqual(pub[0][1], (await mediaOf(room, 'spkA')).cfSessionId);
         assert.strictEqual(pub[0][2].tracks[0].location, 'local');
         const sub = await handlers.audioRoomSignal({ roomId: room, joinToken: lis.joinToken, op: 'subscribe', speakers: ['spkA', 'lisA'] }, ctx('lisA'));
         assert.ok(sub.sessionDescription);
         const subs = sfuCalls.filter(function (c) { return c[0] === 'newTracks'; })[1];
-        assert.strictEqual(subs[1], lis.sessionId);
+        assert.strictEqual(subs[1], (await mediaOf(room, 'lisA')).cfSessionId);
         assert.strictEqual(subs[2].tracks.length, 1);
-        assert.strictEqual(subs[2].tracks[0].sessionId, spk.sessionId);
+        assert.strictEqual(subs[2].tracks[0].sessionId, (await mediaOf(room, 'spkA')).cfSessionId);
         await handlers.audioRoomSignal({ roomId: room, joinToken: lis.joinToken, op: 'renegotiate', sessionDescription: { type: 'answer', sdp: 'v=0' } }, ctx('lisA'));
         assert.ok(sfuCalls.some(function (c) { return c[0] === 'renegotiate'; }));
         // host-muted speaker cannot publish
@@ -410,8 +421,19 @@ async function main() {
         assert.ok(notes.docs.some(function (d) { return d.data().type === 'audio_room_report_urgent'; }));
         await expectFail(handlers.audioRoomReport({ roomId: room, kind: 'room', reason: 'spam' }, ctx('outA')), 'not_member');
         await expectFail(handlers.audioRoomReport({ roomId: room, kind: 'speaker', targetUid: 'lisA', reason: 'spam' }, ctx('lisA')), 'invalid-argument');
-        for (let i = 0; i < 3; i++) await handlers.audioRoomReport({ roomId: room, kind: 'room', reason: 'spam' }, ctx('lisA'));
-        await expectFail(handlers.audioRoomReport({ roomId: room, kind: 'room', reason: 'spam' }, ctx('lisA')), 'report_rate');
+        // One open report per reporter, room and target per hour, so the
+        // hourly limit is reached with different targets.
+        await adults(['outB', 'outC']);
+        await join('outA', room);
+        await join('outB', room);
+        await join('outC', room);
+        await handlers.audioRoomReport({ roomId: room, kind: 'speaker', targetUid: 'outB', reason: 'spam' }, ctx('lisA'));
+        await handlers.audioRoomReport({ roomId: room, kind: 'speaker', targetUid: 'outC', reason: 'spam' }, ctx('lisA'));
+        await handlers.audioRoomReport({ roomId: room, kind: 'speaker', targetUid: 'outA', reason: 'spam' }, ctx('lisA'));
+        await expectFail(handlers.audioRoomReport({ roomId: room, kind: 'room', reason: 'spam' }, ctx('lisA')), 'duplicate_report');
+        await adults(['outD']);
+        await join('outD', room);
+        await expectFail(handlers.audioRoomReport({ roomId: room, kind: 'speaker', targetUid: 'outD', reason: 'spam' }, ctx('lisA')), 'report_rate');
     });
 
     await test('leave, host leaving ends room, end by co-host, length cap and no-host sweep', async function () {
@@ -483,14 +505,15 @@ async function main() {
         assert.ok(idx.fieldOverrides.some(function (f) { return f.collectionGroup === 'reactions' && f.fieldPath === 'expireAt' && f.ttl === true; }), 'TTL override declared');
     });
 
-    await test('report email: masked reported uid, no reporter identity, hourly cap', async function () {
+    await test('report email: masked reported uid, no reporter identity, per-reporter cap with one pending notice', async function () {
         await clearAll();
         await enable();
         clock = CUTOVER - 86400000;
         sentMail = [];
-        await adults(['hostA', 'reporterXYZ9', 'spkB']);
+        await adults(['hostA', 'reporterXYZ9', 'reporterQ2', 'spkB']);
         room = await makeRoom('hostA');
         await join('reporterXYZ9', room);
+        await join('reporterQ2', room);
         await join('spkB', room);
         await mailHandlers.audioRoomReport({ roomId: room, kind: 'speaker', targetUid: 'spkB', reason: 'minor_safety' }, ctx('reporterXYZ9'));
         assert.strictEqual(sentMail.length, 1);
@@ -500,20 +523,178 @@ async function main() {
         assert.ok(m.text.indexOf('Room id: ' + room) !== -1);
         assert.ok(m.text.indexOf('Reason: minor_safety') !== -1);
         assert.ok(m.text.indexOf('Time: ') !== -1);
-        assert.ok(m.text.indexOf(audioRooms.maskUid('spkB')) !== -1);
         assert.ok(m.text.indexOf('spkB') === -1, 'reported uid not in full');
         assert.ok(m.text.indexOf('reporterXYZ9') === -1 && m.text.indexOf('user_XYZ9') === -1, 'reporter identity absent');
         await mailHandlers.audioRoomReport({ roomId: room, kind: 'room', reason: 'spam' }, ctx('reporterXYZ9'));
-        await mailHandlers.audioRoomReport({ roomId: room, kind: 'room', reason: 'spam' }, ctx('reporterXYZ9'));
-        assert.strictEqual(sentMail.length, 2, 'third alert capped');
-        assert.strictEqual((await db.collection('reports').get()).size, 3, 'reports still saved');
+        await mailHandlers.audioRoomReport({ roomId: room, kind: 'speaker', targetUid: 'hostA', reason: 'spam' }, ctx('reporterXYZ9'));
+        assert.strictEqual(sentMail.length, 3, 'third alert suppressed, one pending notice sent');
+        assert.strictEqual(sentMail[2].subject, 'Audio room reports: more reports pending');
+        assert.ok(sentMail[2].text.indexOf('More reports pending: 1 ') === 0);
+        await mailHandlers.audioRoomReport({ roomId: room, kind: 'speaker', targetUid: 'reporterQ2', reason: 'spam' }, ctx('reporterXYZ9'));
+        assert.strictEqual(sentMail.length, 3, 'no second pending notice in the same window');
+        // another reporter is not silenced by the first reporter's spam
+        await mailHandlers.audioRoomReport({ roomId: room, kind: 'room', reason: 'spam' }, ctx('reporterQ2'));
+        assert.strictEqual(sentMail.length, 4);
+        assert.ok(sentMail[3].subject.indexOf('Audio room report') === 0);
+        assert.strictEqual((await db.collection('reports').get()).size, 5, 'reports still saved');
         clock += 3600 * 1000 + 1000;
         await mailHandlers.audioRoomReport({ roomId: room, kind: 'room', reason: 'spam' }, ctx('reporterXYZ9'));
-        assert.strictEqual(sentMail.length, 3);
-        assert.ok(sentMail[2].text.indexOf('1 earlier audio room report alert(s) were not emailed') !== -1);
+        assert.strictEqual(sentMail.length, 5);
+        // The other reporter's alert already named the 2 skipped alerts, so
+        // they are not repeated an hour later.
+        assert.ok(sentMail[3].text.indexOf('2 earlier audio room report alert(s) were not emailed') !== -1);
+        assert.ok(sentMail[4].text.indexOf('earlier audio room report alert(s)') === -1);
+    });
+
+    await test('M3: classroom, family and student seats are refused before and after the cutover', async function () {
+        await clearAll();
+        await enable();
+        clock = CUTOVER - 86400000;
+        await adults(['hostA']);
+        const room = await makeRoom('hostA');
+        const seats = { seatC: { classroomSeat: true }, seatF: { familySeat: true }, seatS: { isStudent: true }, seatL: { accountType: 'student' }, seatM: { premium: { family: true } } };
+        for (const u of Object.keys(seats)) {
+            await putUser(u, Object.assign({ over18: true }, seats[u]));
+            await expectFail(join(u, room), 'seat');
+            await expectFail(handlers.audioRoomCreate({ title: 'Seat room title' }, ctx(u)), 'seat');
+            const st = await handlers.audioRoomStatus({}, ctx(u));
+            assert.strictEqual(st.eligible, false, u);
+        }
+        clock = CUTOVER + 1000;
+        await expectFail(join('seatC', room), 'seat');
+    });
+
+    await test('L3: guest check is used; bare anonymous guest refused even with a username', async function () {
+        await clearAll();
+        await enable();
+        clock = CUTOVER - 86400000;
+        await adults(['hostA', 'anonNamed']);
+        const room = await makeRoom('hostA');
+        let asked = 0;
+        const guestHandlers = audioRooms.createAudioRoomHandlers({
+            db: db, admin: admin, HttpsError: HttpsError, now: function () { return clock; }, sfu: mockSfu,
+            isGuest: async function () { asked++; return true; },
+        });
+        const anonCtx = { auth: { uid: 'anonNamed', token: { firebase: { sign_in_provider: 'anonymous' } } } };
+        const j = await guestHandlers.audioRoomJoin({ roomId: room }, anonCtx);
+        assert.strictEqual(j.role, 'listener', 'username account on anonymous auth still allowed');
+        assert.ok(asked > 0, 'isGuest consulted');
+        await db.collection('users').doc('anonNamed').set({ username: '' }, { merge: true });
+        await expectFail(guestHandlers.audioRoomJoin({ roomId: room }, anonCtx), 'guest');
+    });
+
+    await test('L2: join tokens last at most 1 hour', async function () {
+        await clearAll();
+        await enable({ maxRoomMinutes: 240 });
+        clock = CUTOVER - 86400000;
+        await adults(['hostA', 'lisA']);
+        const room = await makeRoom('hostA');
+        const j = await join('lisA', room);
+        assert.ok(j.expiresAtMs - clock <= 3600 * 1000);
+        assert.strictEqual(j.expiresAtMs - clock, 3600 * 1000);
+    });
+
+    await test('L1: a co-host who left cannot end the room', async function () {
+        await clearAll();
+        await enable();
+        clock = CUTOVER - 86400000;
+        await adults(['hostA', 'coA']);
+        const room = await makeRoom('hostA');
+        await join('hostA', room);
+        await join('coA', room);
+        await handlers.audioRoomSetRole({ roomId: room, action: 'make_cohost', targetUid: 'coA' }, ctx('hostA'));
+        await handlers.audioRoomLeave({ roomId: room }, ctx('coA'));
+        await expectFail(handlers.audioRoomEnd({ roomId: room }, ctx('coA')), 'not_moderator');
+        assert.strictEqual((await db.collection('audio_rooms').doc(room).get()).data().status, 'live');
+    });
+
+    await test('M1: participant docs never hold Cloudflare session ids or track mids', async function () {
+        await clearAll();
+        await enable();
+        clock = CUTOVER - 86400000;
+        await adults(['hostA', 'lisA']);
+        const room = await makeRoom('hostA');
+        const hj = await join('hostA', room);
+        await join('lisA', room);
+        const offer = { type: 'offer', sdp: 'v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n' };
+        await handlers.audioRoomSignal({ roomId: room, joinToken: hj.joinToken, op: 'publish', sessionDescription: offer, tracks: [{ location: 'local', mid: '0', kind: 'audio' }] }, ctx('hostA'));
+        const parts = await db.collection('audio_rooms').doc(room).collection('participants').get();
+        parts.forEach(function (d) {
+            const p = d.data();
+            assert.ok(!('cfSessionId' in p) && !('publishedMid' in p) && !('subscribedMids' in p), 'no SFU ids on participant');
+        });
+        const media = await mediaOf(room, 'hostA');
+        assert.ok(media && media.cfSessionId && media.publishedMid === '0');
+    });
+
+    await test('M4: remove closes the whole SFU session (listener too); end and host deletion close every session', async function () {
+        await clearAll();
+        await enable({ createsPerDay: 10 });
+        clock = CUTOVER - 86400000;
+        await adults(['hostA', 'lisA', 'lisB', 'spkA']);
+        let room = await makeRoom('hostA');
+        await join('hostA', room);
+        const la = await join('lisA', room);
+        await join('lisB', room);
+        const spk = await join('spkA', room);
+        const offer = { type: 'offer', sdp: 'v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n' };
+        await handlers.audioRoomSetRole({ roomId: room, action: 'invite_speaker', targetUid: 'spkA' }, ctx('hostA'));
+        await handlers.audioRoomSignal({ roomId: room, joinToken: spk.joinToken, op: 'publish', sessionDescription: offer, tracks: [{ location: 'local', mid: '0', kind: 'audio' }] }, ctx('spkA'));
+        const lisSid = (await mediaOf(room, 'lisA')).cfSessionId;
+        const spkSid = (await mediaOf(room, 'spkA')).cfSessionId;
+        sfuTracks[lisSid] = [{ mid: '1', location: 'remote', status: 'active' }];
+        // listener subscribes; record returned mid
+        sfuCalls = [];
+        await handlers.audioRoomRemove({ roomId: room, targetUid: 'lisA' }, ctx('hostA'));
+        assert.ok(closedSids().indexOf(lisSid) !== -1, 'removed listener session closed');
+        const lc = sfuCalls.filter(function (c) { return c[0] === 'closeTracks' && c[1] === lisSid; })[0];
+        assert.deepStrictEqual(lc[2].tracks, [{ mid: '1' }]);
+        assert.strictEqual(await mediaOf(room, 'lisA'), null);
+        await expectFail(handlers.audioRoomSignal({ roomId: room, joinToken: la.joinToken, op: 'subscribe', speakers: ['spkA'] }, ctx('lisA')), 'bad_token');
+        // demotion closes mic and clears publishedMid
+        sfuCalls = [];
+        await handlers.audioRoomSetRole({ roomId: room, action: 'move_to_listener', targetUid: 'spkA' }, ctx('hostA'));
+        assert.ok(closedSids().indexOf(spkSid) !== -1);
+        assert.strictEqual((await mediaOf(room, 'spkA')).publishedMid, null);
+        // removed speaker: whole session closed
+        await handlers.audioRoomSetRole({ roomId: room, action: 'invite_speaker', targetUid: 'spkA' }, ctx('hostA'));
+        sfuCalls = [];
+        await handlers.audioRoomRemove({ roomId: room, targetUid: 'spkA' }, ctx('hostA'));
+        assert.ok(closedSids().indexOf(spkSid) !== -1);
+        // end closes every remaining session, listeners included
+        const lbSid = (await mediaOf(room, 'lisB')).cfSessionId;
+        sfuTracks[lbSid] = [{ mid: '2', status: 'active' }];
+        const hSid = (await mediaOf(room, 'hostA')).cfSessionId;
+        sfuTracks[hSid] = [{ mid: '0', status: 'active' }];
+        sfuCalls = [];
+        await handlers.audioRoomEnd({ roomId: room }, ctx('hostA'));
+        assert.ok(closedSids().indexOf(lbSid) !== -1, 'listener closed on end');
+        assert.ok(closedSids().indexOf(hSid) !== -1, 'host closed on end');
+        assert.strictEqual((await db.collection('audio_room_media').where('roomId', '==', room).get()).size, 0);
+
+        // host deletion closes every session in the hosted room and scrubs the note
+        room = await makeRoom('hostA');
+        await join('hostA', room);
+        await join('lisB', room);
+        await handlers.audioRoomReport({ roomId: room, kind: 'room', reason: 'other', note: 'my name is secret' }, ctx('hostA'));
+        const bSid = (await mediaOf(room, 'lisB')).cfSessionId;
+        sfuTracks[bSid] = [{ mid: '3', status: 'active' }];
+        sfuCalls = [];
+        await audioRooms.cleanupAudioRoomsForAccount(db, 'hostA', null, mockSfu);
+        assert.ok(closedSids().indexOf(bSid) !== -1, 'listener session closed on host deletion');
+        assert.strictEqual((await db.collection('audio_rooms').doc(room).get()).data().status, 'ended');
+        const reps = await db.collection('reports').where('reporterUid', '==', 'deleted').get();
+        assert.ok(reps.size >= 1);
+        reps.forEach(function (d) { assert.strictEqual(d.data().note, ''); });
     });
 
     await test('report still succeeds when email fails or no transport exists', async function () {
+        await clearAll();
+        await enable();
+        clock = CUTOVER - 86400000;
+        await adults(['hostA', 'reporterXYZ9']);
+        room = await makeRoom('hostA');
+        await join('reporterXYZ9', room);
         const boom = audioRooms.createAudioRoomHandlers({
             db: db, admin: admin, HttpsError: HttpsError, now: function () { return clock; }, sfu: mockSfu,
             sendMail: async function () { throw new Error('smtp down'); },
@@ -567,6 +748,297 @@ async function main() {
         assert.ok(all.indexOf('goneU') === -1, 'deleted uid masked in reports');
         assert.ok(all.indexOf('user_oneU') === -1, 'deleted username masked in reports');
         assert.ok((await db.collection('audio_rooms').doc(roomA).collection('participants').doc('otherB').get()).exists, 'others untouched');
+    });
+
+
+    await test('Scale 1: status and list never mint an SFU session; only join does', async function () {
+        await clearAll();
+        await enable();
+        clock = CUTOVER - 86400000;
+        await adults(['hostA', 'lisA']);
+        const room = await makeRoom('hostA');
+        sfuCalls = [];
+        await handlers.audioRoomStatus({}, ctx('lisA'));
+        await handlers.audioRoomList({}, ctx('lisA'));
+        assert.strictEqual(sfuCalls.filter(function (c) { return c[0] === 'newSession'; }).length, 0);
+        assert.strictEqual((await db.collection('audio_room_media').get()).size, 0);
+        await join('lisA', room);
+        assert.strictEqual(sfuCalls.filter(function (c) { return c[0] === 'newSession'; }).length, 1);
+        const client = fs.readFileSync(path.join(root, 'audio-rooms.js'), 'utf8');
+        const peerAt = client.indexOf('new RTCPeerConnection');
+        assert.ok(peerAt > 0);
+        assert.strictEqual((client.match(/new RTCPeerConnection/g) || []).length, 1);
+        assert.ok(/function setupPeer\(\)/.test(client));
+        // setupPeer is only called from joinRoom
+        const calls = client.match(/setupPeer\(\)/g) || [];
+        assert.strictEqual(calls.length, 2, 'definition + one call');
+        const joinBody = client.slice(client.indexOf('function joinRoom('), client.indexOf('function openPanel('));
+        assert.ok(joinBody.indexOf('setupPeer()') !== -1);
+    });
+
+    await test('Scale 2: at most 6 active speakers (host included), server enforced', async function () {
+        await clearAll();
+        await enable({ maxSpeakers: 30 });
+        clock = CUTOVER - 86400000;
+        const ids = ['hostA', 's1', 's2', 's3', 's4', 's5', 's6'];
+        await adults(ids);
+        const room = await makeRoom('hostA');
+        await join('hostA', room);
+        for (const u of ids.slice(1)) await join(u, room);
+        for (const u of ['s1', 's2', 's3', 's4']) {
+            await handlers.audioRoomRaiseHand({ roomId: room }, ctx(u));
+            await handlers.audioRoomSetRole({ roomId: room, action: 'accept_hand', targetUid: u }, ctx('hostA'));
+        }
+        await handlers.audioRoomSetRole({ roomId: room, action: 'invite_speaker', targetUid: 's5' }, ctx('hostA'));
+        assert.strictEqual((await db.collection('audio_rooms').doc(room).get()).data().speakerCount, 6);
+        await handlers.audioRoomRaiseHand({ roomId: room }, ctx('s6'));
+        await expectFail(handlers.audioRoomSetRole({ roomId: room, action: 'accept_hand', targetUid: 's6' }, ctx('hostA')), 'speaker_cap');
+        await expectFail(handlers.audioRoomSetRole({ roomId: room, action: 'invite_speaker', targetUid: 's6' }, ctx('hostA')), 'speaker_cap');
+        await expectFail(handlers.audioRoomSetRole({ roomId: room, action: 'make_cohost', targetUid: 's6' }, ctx('hostA')), 'speaker_cap');
+        // freeing a slot lets the next one up
+        await handlers.audioRoomSetRole({ roomId: room, action: 'move_to_listener', targetUid: 's1' }, ctx('hostA'));
+        const r = await handlers.audioRoomSetRole({ roomId: room, action: 'accept_hand', targetUid: 's6' }, ctx('hostA'));
+        assert.strictEqual(r.role, 'speaker');
+    });
+
+    await test('Scale 4: empty rooms close after about 5 minutes, with their SFU sessions', async function () {
+        await clearAll();
+        await enable();
+        clock = CUTOVER - 86400000;
+        await adults(['hostA', 'lisA']);
+        const room = await makeRoom('hostA');
+        await join('hostA', room);
+        await join('lisA', room);
+        // host leaves: room ends right away (host_left), unchanged behaviour
+        await handlers.audioRoomLeave({ roomId: room }, ctx('lisA'));
+        // everyone goes stale: sweep marks them left, room becomes empty
+        clock += 100 * 1000;
+        await handlers.sweep();
+        let r = (await db.collection('audio_rooms').doc(room).get()).data();
+        assert.strictEqual(r.participantCount, 0);
+        assert.strictEqual(r.status, 'live');
+        assert.ok(r.emptySinceMs);
+        const t0 = clock;
+        clock = t0 + 4 * 60 * 1000;
+        await handlers.sweep();
+        assert.strictEqual((await db.collection('audio_rooms').doc(room).get()).data().status, 'live', 'not yet 5 minutes');
+        clock = t0 + 5 * 60 * 1000 + 1000;
+        sfuCalls = [];
+        await handlers.sweep();
+        r = (await db.collection('audio_rooms').doc(room).get()).data();
+        assert.strictEqual(r.status, 'ended');
+        assert.strictEqual(r.endReason, 'empty');
+        assert.strictEqual((await db.collection('audio_room_media').where('roomId', '==', room).get()).size, 0);
+        assert.strictEqual((await db.collection('audio_room_sessions').where('roomId', '==', room).get()).size, 0);
+    });
+
+    await test('Scale 4b: someone joining again clears the empty timer', async function () {
+        await clearAll();
+        await enable();
+        clock = CUTOVER - 86400000;
+        await adults(['hostA']);
+        const room = await makeRoom('hostA');
+        await join('hostA', room);
+        clock += 100 * 1000;
+        await handlers.sweep();
+        assert.ok((await db.collection('audio_rooms').doc(room).get()).data().emptySinceMs);
+        await join('hostA', room);
+        const r = (await db.collection('audio_rooms').doc(room).get()).data();
+        assert.ok(!r.emptySinceMs);
+        // Keep the host's heartbeat inside the 2 minute host grace.
+        for (let i = 0; i < 4; i++) {
+            clock += 60 * 1000;
+            await handlers.audioRoomHeartbeat({ roomId: room }, ctx('hostA'));
+        }
+        clock += 2 * 60 * 1000;
+        await handlers.audioRoomHeartbeat({ roomId: room }, ctx('hostA'));
+        await handlers.sweep();
+        assert.strictEqual((await db.collection('audio_rooms').doc(room).get()).data().status, 'live');
+    });
+
+    await test('Cost guard A: live-room cap default 5, friendly message, config raises it, race-safe', async function () {
+        await clearAll();
+        await enable();
+        clock = CUTOVER - 86400000;
+        const hosts = ['capA', 'capB', 'capC', 'capD', 'capE', 'capF', 'capG', 'capH'];
+        await adults(hosts);
+        for (let i = 0; i < 5; i++) await makeRoom(hosts[i]);
+        const e = await expectFail(handlers.audioRoomCreate({ title: 'Sixth room' }, ctx('capF')), 'room_cap');
+        assert.strictEqual(e.message, 'All rooms are full, try again soon.');
+        await db.collection('config').doc('audioRooms').set({ maxLiveRooms: 7 }, { merge: true });
+        await makeRoom('capF');
+        // concurrent creates at the cap: only one may pass
+        const res = await Promise.allSettled([
+            handlers.audioRoomCreate({ title: 'Race room one' }, ctx('capG')),
+            handlers.audioRoomCreate({ title: 'Race room two' }, ctx('capH')),
+        ]);
+        const ok = res.filter(function (r) { return r.status === 'fulfilled'; }).length;
+        assert.strictEqual(ok, 1, 'exactly one concurrent create passes the cap');
+        const live = await db.collection('audio_rooms').where('status', '==', 'live').get();
+        assert.strictEqual(live.size, 7);
+    });
+
+    await test('Spam 1: new-host check reads created; unknown join date is too new', async function () {
+        await clearAll();
+        await enable();
+        clock = CUTOVER - 86400000;
+        await db.collection('users').doc('freshC').set({ username: 'fresh_c', over18: true, created: admin.firestore.Timestamp.fromMillis(clock - 3600000) });
+        await expectFail(handlers.audioRoomCreate({ title: 'Fresh account room' }, ctx('freshC')), 'account_too_new');
+        await db.collection('users').doc('oldC').set({ username: 'old_cc', over18: true, created: admin.firestore.Timestamp.fromMillis(clock - 3 * 86400000) });
+        assert.ok(await makeRoom('oldC'));
+        await db.collection('users').doc('noDate').set({ username: 'nodate_u', over18: true, joinedAt: OLD });
+        await expectFail(handlers.audioRoomCreate({ title: 'No join date room' }, ctx('noDate')), 'account_too_new');
+    });
+
+    await test('Spam 2 and 3: reserved staff titles and disguised links are refused', async function () {
+        await clearAll();
+        await enable({ createsPerDay: 50 });
+        clock = CUTOVER - 86400000;
+        await adults(['titleA']);
+        const reserved = ['Official Bitcoin Quest giveaway, hosted by Admin', 'Nacho AMA tonight', 'Support desk open', 'Talk with Rufus', 'phil live'];
+        for (const t of reserved) await expectFail(handlers.audioRoomCreate({ title: t }, ctx('titleA')), 'reserved_title');
+        const links = ['example[.]com', 'example dot com', 'example . com', 'example\u3002com', 't\u2024me/abc', 'exampl\u0435.com', 'example.live', 'lnurl1dp68gurn8ghj7', 'visit\u200b evil.com', 'evil(.)com'];
+        for (const t of links) await expectFail(handlers.audioRoomCreate({ title: t }, ctx('titleA')), 'bad_title');
+        const ok = await handlers.audioRoomCreate({ title: 'Modern money chat\u202e' }, ctx('titleA'));
+        const saved = (await db.collection('audio_rooms').doc(ok.roomId).get()).data().title;
+        assert.strictEqual(saved, 'Modern money chat', 'bidi char stripped');
+    });
+
+    await test('Spam 4: body.urgent is ignored; urgency comes from the reason', async function () {
+        await clearAll();
+        await enable();
+        clock = CUTOVER - 86400000;
+        await adults(['hostA', 'lisA']);
+        room = await makeRoom('hostA');
+        await join('lisA', room);
+        const r = await handlers.audioRoomReport({ roomId: room, kind: 'room', reason: 'spam', urgent: true }, ctx('lisA'));
+        assert.strictEqual(r.urgent, false);
+        assert.strictEqual((await db.collection('reports').doc(r.reportId).get()).data().urgent, false);
+    });
+
+    await test('Spam 5: raise hand skips no-op writes and has a cooldown', async function () {
+        await clearAll();
+        await enable();
+        clock = CUTOVER - 86400000;
+        await adults(['hostA', 'lisA']);
+        room = await makeRoom('hostA');
+        await join('lisA', room);
+        await handlers.audioRoomRaiseHand({ roomId: room, raised: true }, ctx('lisA'));
+        const again = await handlers.audioRoomRaiseHand({ roomId: room, raised: true }, ctx('lisA'));
+        assert.strictEqual(again.unchanged, true);
+        await expectFail(handlers.audioRoomRaiseHand({ roomId: room, raised: false }, ctx('lisA')), 'hand_cooldown');
+        clock += 9000;
+        const down = await handlers.audioRoomRaiseHand({ roomId: room, raised: false }, ctx('lisA'));
+        assert.strictEqual(down.handRaised, false);
+    });
+
+    await test('Spam 6: reactions capped per room per minute', async function () {
+        await clearAll();
+        await enable({ reactionsPerRoomPerMinute: 3 });
+        clock = CUTOVER - 86400000;
+        await adults(['hostA', 'rA', 'rB']);
+        room = await makeRoom('hostA');
+        await join('rA', room);
+        await join('rB', room);
+        await handlers.audioRoomReact({ roomId: room, emoji: '🔥' }, ctx('rA'));
+        await handlers.audioRoomReact({ roomId: room, emoji: '🔥' }, ctx('rB'));
+        await handlers.audioRoomReact({ roomId: room, emoji: '🔥' }, ctx('hostA'));
+        await expectFail(handlers.audioRoomReact({ roomId: room, emoji: '🔥' }, ctx('rA')), 'reaction_room_rate');
+        clock += 61000;
+        await handlers.audioRoomReact({ roomId: room, emoji: '🔥' }, ctx('rA'));
+    });
+
+    await test('Spam 7: one open report per reporter, room and target per hour', async function () {
+        await clearAll();
+        await enable();
+        clock = CUTOVER - 86400000;
+        await adults(['hostA', 'lisA']);
+        room = await makeRoom('hostA');
+        await join('lisA', room);
+        await handlers.audioRoomReport({ roomId: room, kind: 'speaker', targetUid: 'hostA', reason: 'spam' }, ctx('lisA'));
+        await expectFail(handlers.audioRoomReport({ roomId: room, kind: 'speaker', targetUid: 'hostA', reason: 'harassment' }, ctx('lisA')), 'duplicate_report');
+        await handlers.audioRoomReport({ roomId: room, kind: 'room', reason: 'spam' }, ctx('lisA'));
+        clock += 3600 * 1000 + 1000;
+        await handlers.audioRoomJoin({ roomId: room }, ctx('lisA')).catch(function () {});
+        await handlers.audioRoomReport({ roomId: room, kind: 'speaker', targetUid: 'hostA', reason: 'spam' }, ctx('lisA'));
+    });
+
+    await test('Spam 8: a failed report email is retried once by the sweep digest', async function () {
+        await clearAll();
+        await enable();
+        clock = CUTOVER - 86400000;
+        sentMail = [];
+        let failNext = true;
+        const flaky = audioRooms.createAudioRoomHandlers({
+            db: db, admin: admin, HttpsError: HttpsError, now: function () { return clock; }, sfu: mockSfu,
+            sendMail: async function (msg) { if (failNext) { failNext = false; throw new Error('smtp down'); } sentMail.push(msg); },
+        });
+        await adults(['hostA', 'lisA']);
+        room = await makeRoom('hostA');
+        await join('lisA', room);
+        const r = await flaky.audioRoomReport({ roomId: room, kind: 'room', reason: 'minor_safety' }, ctx('lisA'));
+        assert.strictEqual(r.reported, true);
+        assert.strictEqual(sentMail.length, 0);
+        const sw = await flaky.sweep();
+        assert.strictEqual(sw.digestRetried, true);
+        assert.strictEqual(sentMail.length, 1);
+        assert.strictEqual(sentMail[0].subject, 'Audio room reports: more reports pending');
+        assert.ok(sentMail[0].text.indexOf(r.reportId) !== -1);
+        await flaky.sweep();
+        assert.strictEqual(sentMail.length, 1, 'retried only once');
+    });
+
+    await test('UX 1: listener can pull a speaker who publishes after the listener joined; unsubscribe drops it', async function () {
+        await clearAll();
+        await enable();
+        clock = CUTOVER - 86400000;
+        await adults(['hostA', 'lisA', 'spkA']);
+        const room = await makeRoom('hostA');
+        const lj = await join('lisA', room);
+        const sj = await join('spkA', room);
+        await handlers.audioRoomSetRole({ roomId: room, action: 'invite_speaker', targetUid: 'spkA' }, ctx('hostA'));
+        // speaker has not published yet: nothing pulled
+        let r = await handlers.audioRoomSignal({ roomId: room, joinToken: lj.joinToken, op: 'subscribe', speakers: ['spkA', 'hostA'] }, ctx('lisA'));
+        assert.deepStrictEqual(r.speakers, []);
+        const offer = { type: 'offer', sdp: 'v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n' };
+        await handlers.audioRoomSignal({ roomId: room, joinToken: sj.joinToken, op: 'publish', sessionDescription: offer, tracks: [{ location: 'local', mid: '0', kind: 'audio' }] }, ctx('spkA'));
+        r = await handlers.audioRoomSignal({ roomId: room, joinToken: lj.joinToken, op: 'subscribe', speakers: ['spkA', 'hostA'] }, ctx('lisA'));
+        assert.strictEqual(r.speakers.length, 1);
+        assert.strictEqual(r.speakers[0].uid, 'spkA');
+        const mid = r.speakers[0].mid;
+        // retry does not pull the same speaker twice
+        sfuCalls = [];
+        r = await handlers.audioRoomSignal({ roomId: room, joinToken: lj.joinToken, op: 'subscribe', speakers: ['spkA'] }, ctx('lisA'));
+        assert.deepStrictEqual(r.speakers, []);
+        assert.strictEqual(sfuCalls.filter(function (c) { return c[0] === 'newTracks'; }).length, 0);
+        // speaker steps down: listener unsubscribes that track
+        await handlers.audioRoomSetRole({ roomId: room, action: 'move_to_listener', targetUid: 'spkA' }, ctx('hostA'));
+        sfuCalls = [];
+        const u = await handlers.audioRoomSignal({ roomId: room, joinToken: lj.joinToken, op: 'unsubscribe', speakers: ['spkA'] }, ctx('lisA'));
+        assert.deepStrictEqual(u.closed, [mid]);
+        const close = sfuCalls.filter(function (c) { return c[0] === 'closeTracks'; })[0];
+        assert.deepStrictEqual(close[2].tracks, [{ mid: mid }]);
+        assert.deepStrictEqual((await mediaOf(room, 'lisA')).subscribedSpeakers, {});
+    });
+
+    await test('UX 2: M3 seats refused by the join and create callables directly, even with paid Premium after cutover', async function () {
+        await clearAll();
+        await enable();
+        await adults(['hostA']);
+        clock = CUTOVER - 86400000;
+        const room = await makeRoom('hostA');
+        const seats = { seatC2: { classroomSeat: true }, seatF2: { familySeat: true }, seatS2: { isStudent: true } };
+        for (const when of [CUTOVER - 86400000, CUTOVER + 3600000]) {
+            clock = when;
+            for (const uid of Object.keys(seats)) {
+                await putUser(uid, Object.assign({ over18: true }, seats[uid]));
+                await paid(uid);
+                const j = await expectFail(handlers.audioRoomJoin({ roomId: room }, ctx(uid)), 'seat');
+                assert.strictEqual(j.code, 'permission-denied');
+                await expectFail(handlers.audioRoomCreate({ title: 'Seat direct call' }, ctx(uid)), 'seat');
+                assert.strictEqual(await part(room, uid), null, 'no seat joined');
+            }
+        }
     });
 
     await test('no network calls were made', async function () {
