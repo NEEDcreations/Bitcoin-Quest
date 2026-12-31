@@ -5172,11 +5172,25 @@ function _renderCitadelTab(body) {
         s.async = true;
         document.body.appendChild(s);
     }
-    s.addEventListener('load', function () {
-        if (window.CitadelShop) window.CitadelShop.probe().then(show).catch(function () { showFailed(); });
-        else dropScript();
-    });
-    s.addEventListener('error', dropScript);
+    if (!s._csBound) {
+        s._csBound = true;
+        s.addEventListener('load', function () {
+            var cur = (typeof document !== 'undefined' && typeof document.getElementById === 'function' && document.getElementById('questHubBody')) || body;
+            if (window.CitadelShop) {
+                window.CitadelShop.probe().then(function () {
+                    if (cur.isConnected === false || window._questHubTab !== 'citadel') return;
+                    var st = window.CitadelShop.status;
+                    if (st && st.failed === true) { showFailed(); return; }
+                    if (st && (st.open === true || st.held === true) && typeof window.CitadelShop.render === 'function') {
+                        window.CitadelShop.render(cur, { keepContent: true });
+                    }
+                }).catch(function () { showFailed(); });
+            } else {
+                dropScript();
+            }
+        });
+        s.addEventListener('error', dropScript);
+    }
 }
 
 // ── CHARITY TAB ──
