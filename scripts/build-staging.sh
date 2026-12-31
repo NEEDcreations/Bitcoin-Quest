@@ -75,7 +75,7 @@ find "$OUT" -mindepth 1 -delete
 cp -a "$ALLOW_TMP/site/." "$OUT/"
 rm -rf "$ALLOW_TMP"
 
- Re-copy Digital Asset Links so a
+# Hidden-file excludes drop dot-directories. Re-copy Digital Asset Links so a
 # staging TWA origin can serve /.well-known/assetlinks.json.
 if [ -d "$SRC/.well-known" ]; then
   rm -rf "$OUT/.well-known"
