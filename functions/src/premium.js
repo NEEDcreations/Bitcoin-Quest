@@ -871,6 +871,17 @@ function createPremiumHandlers(deps) {
         return null;
     }
 
+    // Only sessions in the same plan family may be closed by a checkout:
+    // monthly/yearly together, Founders alone. A subscription checkout never
+    // closes a Founders session or drops its seat hold (and vice versa).
+    function samePlanFamily(a, b) {
+        if (a === 'founders' || b === 'founders') return a === b;
+        return true;
+    }
+    function refuseLinkedSession() {
+        return { url: null, signInRequired: true, refused: true, message: 'A checkout for this email is already open in the Bitcoin Quest app. Finish it there, or sign in to Bitcoin Quest.' };
+    }
+
     async function startOrder(q, who, cfg, nowMs, src, channel) {
         if (q.rail !== 'card') return createOrder(q, who, cfg, nowMs, src, channel);
         const account = who.uid ? checkoutAccount('uid', who.uid) : checkoutAccount('email', who.emailKey);
@@ -966,7 +977,31 @@ function createPremiumHandlers(deps) {
             const saved = await coGet(planId);
             const curWindow = Math.floor(nowMs / CHECKOUT_WINDOW_MS);
             let generation = saved.idempotencyWindow === curWindow ? (saved.attemptOrderId || saved.orderId || null) : null;
-            const sessionAccounts = [account].concat(relatedAccounts);
+            // NEW-H1: an unauthenticated public caller never reuses, receives or
+            // closes a linked signed-in account's sessions.
+            const unauthPublic = !who.uid;
+            const sessionAccounts = unauthPublic ? [account] : [account].concat(relatedAccounts);
+            if (unauthPublic && relatedAccounts.length) {
+                try {
+                    for (const acct of relatedAccounts) {
+                        for (const plan of CARD_PLANS) {
+                            const entry = await coGet(acct + '_' + plan);
+                            let sess = entry.sessionId ? await stripeSession(entry.sessionId) : null;
+                            if (!sess && entry.attemptOrderId && !(entry.sessionId && entry.orderId === entry.attemptOrderId)) {
+                                sess = await findSessionForOrder(relatedCustomers, entry.attemptOrderId);
+                            }
+                            if (!sess) continue;
+                            const oid = sess.client_reference_id || (sess.metadata && sess.metadata.orderId) || entry.orderId || entry.attemptOrderId;
+                            const os = oid ? await ref(COL.orders, oid).get() : null;
+                            const o = os && os.exists ? os.data() : null;
+                            if (!o) continue;
+                            const live = o.status === 'pending' || o.status === 'error';
+                            if (sess.status === 'complete' && live) return refuseLinkedSession();
+                            if (sess.status === 'open' && Number(sess.expires_at || 0) * 1000 > nowMs && live) return refuseLinkedSession();
+                        }
+                    }
+                } catch (e) { throw providerFail(e); }
+            }
             const wantTrialNow = q.cardMode === 'subscription' && cfg.trialsEnabled === true && cfg.trialDays > 0 && who.trialEligible ? cfg.trialDays : 0;
 
             // M1: an attempt that recorded its order id but never saved its
@@ -1010,6 +1045,7 @@ function createPremiumHandlers(deps) {
                             return Object.assign({}, resp, { reused: true });
                         }
                         // Different plan, price, channel or a closed order: close the orphan first.
+                        if (!samePlanFamily(plan, q.plan)) continue;
                         await stripeRequest('POST', '/v1/checkout/sessions/' + encodeURIComponent(found.id) + '/expire', {}, 'bq-replace-' + found.id);
                         if (o.status === 'pending') await releaseOrder(entry.attemptOrderId, 'replaced', nowMs);
                         await coRef(id).set(Object.assign({}, entry, { orphanCheckedOrderId: entry.attemptOrderId, updatedAtMs: nowMs }));
@@ -1052,6 +1088,7 @@ function createPremiumHandlers(deps) {
                     }
                     // Different plan, changed price or lapsed Founders hold: close the
                     // old session before opening another payable one.
+                    if (!samePlanFamily(plan, q.plan)) continue;
                     await stripeRequest('POST', '/v1/checkout/sessions/' + encodeURIComponent(entry.sessionId) + '/expire', {}, 'bq-replace-' + entry.sessionId);
                     await releaseOrder(entry.orderId, 'replaced', nowMs);
                   }
@@ -1063,7 +1100,24 @@ function createPremiumHandlers(deps) {
             // customer. Check Stripe before opening another one. If Stripe
             // cannot be read, fail closed.
             try {
-                const known = customers.concat(relatedCustomers);
+                if (unauthPublic && relatedCustomers.length) {
+                    // Read only: refuse if the linked signed-in account has a live session.
+                    for (const c of relatedCustomers) {
+                        const list = await stripeRequest('GET', '/v1/checkout/sessions?limit=100&customer=' + encodeURIComponent(c));
+                        if (!list || !Array.isArray(list.data)) throw new Error('stripe_bad_response');
+                        for (const cs of list.data) {
+                            if (!cs || (cs.status !== 'open' && cs.status !== 'complete')) continue;
+                            const oid = cs.client_reference_id || (cs.metadata && cs.metadata.orderId) || null;
+                            const os = oid ? await ref(COL.orders, oid).get() : null;
+                            const o = os && os.exists ? os.data() : null;
+                            if (!o || !(o.uid || o.channel === 'app')) continue;
+                            if (!(o.status === 'pending' || o.status === 'error')) continue;
+                            if (cs.status === 'open' && !(Number(cs.expires_at || 0) * 1000 > nowMs)) continue;
+                            return refuseLinkedSession();
+                        }
+                    }
+                }
+                const known = unauthPublic ? customers.slice() : customers.concat(relatedCustomers);
                 const cust = who.customerId || accountData.customerId || publicCustomer || null;
                 if (cust && known.indexOf(cust) === -1) known.push(cust);
                 for (const c of known) {
@@ -1076,12 +1130,20 @@ function createPremiumHandlers(deps) {
                         const os = await ref(COL.orders, oid).get();
                         const o = os.exists ? os.data() : null;
                         if (!o || o.provider !== 'stripe') continue;
+                        // NEW-H1: sessions of a linked signed-in account are never reused or closed
+                        // for an unauthenticated public caller.
+                        if (unauthPublic && (o.uid || o.channel === 'app')) {
+                            const liveLinked = o.status === 'pending' || o.status === 'error';
+                            if (liveLinked && (cs.status === 'complete' || Number(cs.expires_at || 0) * 1000 > nowMs)) return refuseLinkedSession();
+                            continue;
+                        }
                         if (cs.status === 'complete') {
                             if (o.status === 'pending' || o.status === 'error') throw fail('failed-precondition', 'Your previous payment is being confirmed. Please wait a moment and do not pay again.', 'payment_confirming');
                             continue;
                         }
                         if (!(Number(cs.expires_at || 0) * 1000 > nowMs) || typeof cs.url !== 'string') continue;
                         if (o.status !== 'pending' && o.status !== 'error') continue;
+                        if (!samePlanFamily(o.plan, q.plan)) continue;
                         // A lapsed Founders hold keeps the existing refusal and cooldown rules.
                         if (q.lifetime && o.plan === 'founders' && !(Number(o.holdExpMs) > nowMs)) continue;
                         const samePrice = o.plan === q.plan && o.unitCents === q.unitCents && o.amountCents === q.amountCents && (Number(o.trialDays) || 0) === wantTrialNow;
@@ -1551,6 +1613,10 @@ function createPremiumHandlers(deps) {
             // site, staging, or a Pages preview). corsOk already checked it.
             const origin = (req.get ? req.get('origin') : req.headers.origin) || '';
             const out = await publicCheckout(body, clientIp(req), origin);
+            if (out.refused) {
+                res.status(200).json({ ok: true, refused: true, signInRequired: true, url: null, message: out.message });
+                return;
+            }
             if (out.portal) {
                 res.status(200).json({ ok: true, portal: true, signInRequired: true, url: null, plan: out.plan, message: out.message });
                 return;
@@ -2665,6 +2731,10 @@ function createPremiumHandlers(deps) {
                 }, Number(o.trialInvoicePeriodEnd) || 0);
                 return granted;
             }); });
+            // NEW-H2: Stripe unreachable during the duplicate check. Answer 500 so
+            // Stripe retries. The prefetch runs before the transaction and a missing
+            // status throws inside it, so nothing is written before this return.
+            if (outcome && typeof outcome === 'object' && outcome.status === 500) return outcome;
             // Cancel outside the transaction. Also runs on a webhook retry
             // (once() returns 'duplicate') if the first cancel attempt failed.
             if (outcome === 'duplicate' && orderId && !trialReuseSubId) {
@@ -2871,6 +2941,10 @@ function createPremiumHandlers(deps) {
                 tx.update(r.orderRef, invoicePatch);
                 return 'granted';
             }); });
+            // NEW-H2: Stripe unreachable during the duplicate check. Answer 500 so
+            // Stripe retries. The prefetch runs before the transaction and a missing
+            // status throws inside it, so nothing is written before this return.
+            if (outcome && typeof outcome === 'object' && outcome.status === 500) return outcome;
             if (outcome === 'duplicate' && orderId && !trialReuseSubId) {
                 const prev = await ref(COL.orders, orderId).get();
                 const po = prev.exists ? prev.data() : null;
@@ -3828,7 +3902,8 @@ function createPremiumHandlers(deps) {
         const held = await ref(COL.emailEntitlements, ek).get();
         const link = await coRef('link_' + ek).get();
         if (!held.exists) {
-            if (!link.exists) await coRef('link_' + ek).set({ account: checkoutAccount('uid', auth.uid), uid: auth.uid, updatedAtMs: now() });
+            // NEW-L2: also move the link when this email now belongs to another account.
+            if (!link.exists || link.data().account !== checkoutAccount('uid', auth.uid)) await coRef('link_' + ek).set({ account: checkoutAccount('uid', auth.uid), uid: auth.uid, updatedAtMs: now() });
             await marker.set({ emailKey: ek, done: true, checkedAtMs: now() });
             return;
         }
@@ -3860,21 +3935,22 @@ function createPremiumHandlers(deps) {
         const snap = await rr.get();
         if (!snap.exists || snap.data().reason !== 'duplicate_subscription') throw fail('not-found', 'No duplicate-subscription review with that id.', 'no_review');
         const row = snap.data();
-        if (row.refunded === true) return { ok: true, already: true, refundId: row.refundId || null };
-        if (row.refundDeclined === true) return { ok: true, already: true, declined: true };
-        if (row.refund_pending_admin !== true) throw fail('failed-precondition', 'This review has no refund waiting for approval.', 'not_pending');
-        if (row.subscription_canceled !== true) throw fail('failed-precondition', 'The extra subscription is not canceled yet.', 'not_canceled');
         const nowMs = now();
-        if (action === 'decline') {
-            await rr.update({ refundDeclined: true, refund_pending_admin: false, done: true, decidedByUid: auth.uid, decidedAtMs: nowMs, decisionReason: reason });
-            await ref(COL.adminAudit, newId()).set({ action: 'decline_duplicate_refund', reviewId: rid, adminUid: auth.uid, reason: reason, atMs: nowMs });
-            return { ok: true, declined: true };
-        }
+        // NEW-M1: approve and decline share one lock, and both re-check the row
+        // after taking it, so a concurrent decline and approve cannot both win.
         const token = await acquireLease(rr, 1);
         if (!token) throw fail('unavailable', 'This refund is already being processed.', 'busy');
         try {
-            const cur = (await rr.get()).data();
+            const cur = (await rr.get()).data() || {};
             if (cur.refunded === true) return { ok: true, already: true, refundId: cur.refundId || null };
+            if (cur.refundDeclined === true) return { ok: true, already: true, declined: true };
+            if (cur.refund_pending_admin !== true) throw fail('failed-precondition', 'This review has no refund waiting for approval.', 'not_pending');
+            if (cur.subscription_canceled !== true) throw fail('failed-precondition', 'The extra subscription is not canceled yet.', 'not_canceled');
+            if (action === 'decline') {
+                await rr.update({ refundDeclined: true, refund_pending_admin: false, done: true, decidedByUid: auth.uid, decidedAtMs: nowMs, decisionReason: reason });
+                await ref(COL.adminAudit, newId()).set({ action: 'decline_duplicate_refund', reviewId: rid, adminUid: auth.uid, reason: reason, atMs: nowMs });
+                return { ok: true, declined: true };
+            }
             const pi = cur.paymentIntent || null;
             const charge = cur.chargeId || null;
             if (!pi && !charge) throw fail('failed-precondition', 'No payment found for this refund.', 'no_payment');
@@ -3907,10 +3983,12 @@ function createPremiumHandlers(deps) {
     // M4: alert admins about duplicate review rows stuck for over an hour.
     // Alert only: never cancels or refunds. One alert per row.
     async function sweepStuckDuplicateReviews(nowMs, limit) {
-        const snap = await db.collection(COL.review).where('reason', '==', 'duplicate_subscription').limit(limit || 200).get();
+        // NEW-L1: only unfinished rows, so finished rows cannot fill the limit.
+        const snap = await db.collection(COL.review).where('done', '==', false).limit(limit || 200).get();
         let alerted = 0;
         for (const doc of snap.docs) {
             const d = doc.data() || {};
+            if (d.reason !== 'duplicate_subscription') continue;
             if (d.done === true || d.stuckAlertedAtMs) continue;
             const since = Number(d.refundPendingSinceMs) || Number(d.createdAtMs) || 0;
             if (!since || nowMs - since < 3600000) continue;

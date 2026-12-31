@@ -178,8 +178,10 @@ test('L3: if Stripe session listing fails, checkout fails closed', async () => {
 test('M2: in-app and public checkout for the same verified email share open sessions', async () => {
     const f = await make();
     const a = await f.buy('monthly');
+    // NEW-H1: an unauthenticated public caller is refused instead of receiving the in-app session.
     const b = await f.pub('monthly');
-    assert.strictEqual(b.orderId, a.orderId, 'public checkout reuses the in-app open session');
+    assert.strictEqual(b.url, null, 'public checkout does not receive the in-app open session');
+    assert.strictEqual(b.refused, true);
     assert.strictEqual(openSessions(f), 1);
     const g = await make();
     const p = await g.pub('yearly');
@@ -296,6 +298,163 @@ test('L2: subscription status reads happen outside the Firestore transaction', a
     assert.strictEqual((await h.handleStripeEvent(p2.completion)).outcome, 'review');
     assert.strictEqual(inside, 0);
     assert.strictEqual(dupRows(f).length, 1);
+});
+
+
+// ---------- Re-review of 2a5c4af78 ----------
+function snapshot(f) { return JSON.stringify(Array.from(f.db.store.entries()).sort()); }
+function expires(f) { return f.calls.filter(c => c.method === 'POST' && /\/expire$/.test(c.path)).length; }
+async function foundersHeld(f) { const c = (await f.get('premium_counters', 'founders')) || {}; return Object.values(c.holds || {}).filter(h => h && Number(h.expMs || h.expiresAtMs || 0) > f.clock.now).length; }
+
+test('NEW-H1a: an unauthenticated visitor never receives a signed-in user\'s open in-app checkout URL', async () => {
+    const f = await make();
+    const a = await f.buy('monthly');
+    const res = await f.publicHttp('monthly');
+    assert.strictEqual(res.code, 200);
+    assert.strictEqual(res.body.url, null, 'no URL handed to the public visitor');
+    assert.strictEqual(res.body.signInRequired, true);
+    assert.ok(!JSON.stringify(res.body).includes(a.url));
+    assert.strictEqual(f.state.sessions[(await f.get('premium_orders', a.orderId)).providerSessionId].status, 'open');
+    assert.strictEqual((await f.get('premium_orders', a.orderId)).status, 'pending');
+});
+
+test('NEW-H1b: an unauthenticated visitor asking for monthly never expires the signed-in user\'s yearly session', async () => {
+    const f = await make();
+    const a = await f.buy('yearly');
+    const sid = (await f.get('premium_orders', a.orderId)).providerSessionId;
+    const before = expires(f);
+    const res = await f.publicHttp('monthly');
+    assert.strictEqual(res.body.url, null);
+    assert.strictEqual(expires(f), before, 'no session expired');
+    assert.strictEqual(f.state.sessions[sid].status, 'open');
+    assert.strictEqual((await f.get('premium_orders', a.orderId)).status, 'pending');
+});
+
+test('NEW-H1c: a public monthly checkout never closes a signed-in user\'s Founders session or drops its seat hold', async () => {
+    const f = await make();
+    const a = await f.buy('founders');
+    const sid = (await f.get('premium_orders', a.orderId)).providerSessionId;
+    const held = await foundersHeld(f);
+    assert.strictEqual(held, 1);
+    const res = await f.publicHttp('monthly');
+    assert.strictEqual(res.body.url, null);
+    assert.strictEqual(f.state.sessions[sid].status, 'open');
+    assert.strictEqual((await f.get('premium_orders', a.orderId)).status, 'pending');
+    assert.strictEqual(await foundersHeld(f), 1);
+});
+
+test('NEW-H1c: a signed-in monthly checkout leaves the same user\'s open Founders session and hold alone', async () => {
+    const f = await make();
+    const a = await f.buy('founders');
+    const sid = (await f.get('premium_orders', a.orderId)).providerSessionId;
+    const m = await f.buy('monthly');
+    assert.ok(m.url);
+    assert.notStrictEqual(m.orderId, a.orderId);
+    assert.strictEqual(f.state.sessions[sid].status, 'open');
+    assert.strictEqual((await f.get('premium_orders', a.orderId)).status, 'pending');
+    assert.strictEqual(await foundersHeld(f), 1);
+});
+
+test('NEW-H1: the visitor\'s own public session is still reused', async () => {
+    const f = await make();
+    const a = await f.pub('monthly');
+    const b = await f.pub('monthly');
+    assert.strictEqual(b.orderId, a.orderId);
+    assert.strictEqual(openSessions(f), 1);
+});
+
+async function h2(kind) {
+    const f = await make();
+    const first = await f.buy('monthly');
+    const p1 = await f.pay(first.orderId);
+    assert.strictEqual((await f.h.handleStripeEvent(p1.completion)).outcome, 'granted');
+    const secondId = await f.legacyCopy(first.orderId);
+    const p2 = await f.pay(secondId);
+    const ev = kind === 'invoice' ? p2.invoiceEvent : p2.completion;
+    const before = snapshot(f);
+    f.state.fail['GET /v1/subscriptions/'] = 5;
+    const out = await f.h.handleStripeEvent(ev);
+    assert.strictEqual(out.status, 500, JSON.stringify(out));
+    assert.strictEqual(out.outcome, 'duplicate_check_failed');
+    assert.strictEqual(snapshot(f), before, 'nothing written before the 500');
+    assert.strictEqual(f.state.subs[p2.sub].status, 'active');
+    f.state.fail['GET /v1/subscriptions/'] = 0;
+    const retry = await f.h.handleStripeEvent(ev);
+    assert.strictEqual(retry.status, 200, JSON.stringify(retry));
+    assert.strictEqual(f.state.subs[p2.sub].status, 'canceled');
+    assert.strictEqual(f.state.subs[p1.sub].status, 'active');
+    assert.strictEqual(dupRows(f).length, 1);
+    assert.strictEqual(dupRows(f)[0].refund_pending_admin, true);
+    assert.strictEqual(refundPosts(f), 0);
+    const again = await f.h.handleStripeEvent(ev);
+    assert.strictEqual(again.status, 200);
+    assert.strictEqual(dupRows(f).length, 1, 'retry stays idempotent');
+}
+test('NEW-H2: checkout.session.completed answers 500 when Stripe is unreachable during the duplicate check, and the retry is idempotent', () => h2('completion'));
+test('NEW-H2: invoice.paid answers 500 when Stripe is unreachable during the duplicate check, and the retry is idempotent', () => h2('invoice'));
+
+test('NEW-M1: a decline racing an approve cannot both succeed', async () => {
+    const f = await make();
+    await twoPaid(f);
+    const rid = dupId(f);
+    const fetch0 = f.deps.fetch;
+    let release;
+    const gate = new Promise(r => { release = r; });
+    let reached;
+    const atRefund = new Promise(r => { reached = r; });
+    const h = premium.createPremiumHandlers(Object.assign({}, f.deps, { fetch: async (url, init) => {
+        if (init.method === 'POST' && url.endsWith('/v1/refunds')) { reached(); await gate; }
+        return fetch0(url, init);
+    } }));
+    const approve = h.adminApproveDuplicateRefund({ reviewId: rid, reason: 'dup', action: 'approve' }, adminCtx());
+    await atRefund;
+    let declineErr = null, declineOut = null;
+    try { declineOut = await h.adminApproveDuplicateRefund({ reviewId: rid, reason: 'no', action: 'decline' }, adminCtx()); }
+    catch (e) { declineErr = e; }
+    release();
+    const approved = await approve;
+    const row = await f.get('premium_review', rid);
+    assert.ok(!(row.refunded === true && row.refundDeclined === true), 'row cannot be both refunded and declined');
+    assert.ok(declineErr || (declineOut && declineOut.already), 'decline did not win while approve held the lock: ' + JSON.stringify(declineOut));
+    assert.strictEqual(approved.ok, true);
+    assert.strictEqual(row.refunded, true);
+    assert.notStrictEqual(row.refundDeclined, true);
+    assert.strictEqual(refundPosts(f), 1);
+});
+
+test('NEW-M1: approve after a decline does not refund', async () => {
+    const f = await make();
+    await twoPaid(f);
+    const rid = dupId(f);
+    await f.h.adminApproveDuplicateRefund({ reviewId: rid, reason: 'no', action: 'decline' }, adminCtx());
+    const out = await f.h.adminApproveDuplicateRefund({ reviewId: rid, reason: 'dup', action: 'approve' }, adminCtx());
+    assert.strictEqual(out.already, true);
+    assert.strictEqual(out.declined, true);
+    assert.strictEqual(refundPosts(f), 0);
+    const row = await f.get('premium_review', rid);
+    assert.notStrictEqual(row.refunded, true);
+});
+
+test('NEW-L1: finished duplicate rows do not starve the stuck-refund sweep', async () => {
+    const f = await make();
+    for (let i = 0; i < 200; i++) {
+        await f.db.collection('premium_review').doc('done_' + String(i).padStart(3, '0')).set({ reason: 'duplicate_subscription', done: true, createdAtMs: f.clock.now - 5 * 3600000 });
+    }
+    await twoPaid(f);
+    f.clock.now += 61 * 60000;
+    const r = await f.h.sweepExpired(50);
+    assert.strictEqual(r.stuckDuplicateAlerts, 1);
+});
+
+test('NEW-L2: when an email moves to another account, its email-to-account link is updated', async () => {
+    const f = await make();
+    const probe = await f.pub('monthly');
+    const ek = await ekOf(f, probe.orderId);
+    await f.db.collection('premium_checkout_sessions').doc('link_' + ek).set({ account: 'u_someoneelse', uid: 'buyer2', updatedAtMs: 1 });
+    await f.h.getPremiumStatus({}, f.ctx());
+    const link = await f.get('premium_checkout_sessions', 'link_' + ek);
+    assert.strictEqual(link.uid, f.uid);
+    assert.notStrictEqual(link.account, 'u_someoneelse');
 });
 
 (async () => {

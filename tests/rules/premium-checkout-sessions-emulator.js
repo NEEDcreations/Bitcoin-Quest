@@ -74,9 +74,11 @@ async function test(name, opts, fn) {
 
         await test('concurrent in-app and public payments for the same email leave one subscription', {}, async f => {
             const a = await f.buy('monthly');
-            const b = await f.pub('yearly');
+            // NEW-H1: an unauthenticated public checkout is refused while the signed-in
+            // account has an open session, so the second order is modeled as a legacy copy.
+            const b = await f.legacyCopy(a.orderId, { plan: 'yearly' });
             const p1 = await f.pay(a.orderId);
-            const p2 = await f.pay(b.orderId);
+            const p2 = await f.pay(b);
             const results = await Promise.all([
                 f.h.handleStripeEvent(p1.completion),
                 f.h.handleStripeEvent(p2.completion),

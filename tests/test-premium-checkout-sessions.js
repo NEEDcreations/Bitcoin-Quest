@@ -357,9 +357,11 @@ test('public checkout duplicates and in-app/public overlap are refunded', async 
 test('in-app and public payments for the same email: the later webhook refunds the extra subscription', async () => {
     const f = await make();
     const a = await f.buy('monthly');
-    const b = await f.pub('yearly');
+    // NEW-H1: an unauthenticated public checkout is refused while the signed-in
+    // account has an open session, so the second order is modeled as a legacy copy.
+    const b = await f.legacyCopy(a.orderId, { plan: 'yearly' });
     const pa = await f.pay(a.orderId);
-    const pb = await f.pay(b.orderId);
+    const pb = await f.pay(b);
     assert.strictEqual((await f.h.handleStripeEvent(pa.completion)).outcome, 'granted');
     assert.strictEqual((await f.h.handleStripeEvent(pb.completion)).outcome, 'review');
     assert.strictEqual(f.state.subs[pa.sub].status, 'active');
