@@ -94,6 +94,20 @@ const MID_RE = /^[A-Za-z0-9_-]{1,16}$/;
 
 const SFU_BASE = 'https://rtc.live.cloudflare.com/v1';
 
+// Report email alerts (existing nodemailer + functions.config().mail path).
+const MAIL_TO = 'info.603btc@gmail.com';
+const MAIL_MAX_PER_HOUR = 10;
+const DELETED_LABEL = '[deleted]';
+const DELETED_UID = 'deleted';
+
+// Short masked form of a uid for alert email: first 3 and last 2 chars.
+function maskUid(uid) {
+    const s = String(uid || '');
+    if (!s) return '(none)';
+    if (s.length <= 6) return s.slice(0, 1) + '***';
+    return s.slice(0, 3) + '***' + s.slice(-2);
+}
+
 // ---------------------------------------------------------------- helpers
 
 function clampInt(v, def, bounds) {
@@ -247,6 +261,8 @@ function createAudioRoomHandlers(deps) {
     const isGuest = d.isGuest || (async function () { return false; });
     const moderateText = d.moderateText || function () { return { clean: true }; };
     const scanSeed = d.scanSeed || function () { return false; };
+    const sendMail = d.sendMail || null;
+    const mailMaxPerHour = Number(d.mailMaxPerHour) > 0 ? Number(d.mailMaxPerHour) : MAIL_MAX_PER_HOUR;
     const FV = admin.firestore.FieldValue;
 
     function fail(code, message, reason) {
@@ -984,7 +1000,64 @@ function createAudioRoomHandlers(deps) {
             read: false,
         });
         await batch.commit();
+        await sendReportAlert({
+            reportId: reportRef.id,
+            roomId: roomId,
+            kind: kind,
+            reportedUid: reportedUid,
+            reason: reason,
+            urgent: urgent,
+            nowMs: nowMs,
+        });
         return { reported: true, reportId: reportRef.id, urgent: urgent };
+    }
+
+    // Email alert to the team inbox. Global cap per hour across all audio
+    // room reports; skipped alerts are counted and named in the next email.
+    // Never throws: the report itself is already saved.
+    async function sendReportAlert(info) {
+        if (typeof sendMail !== 'function') return { sent: false, why: 'no_transport' };
+        try {
+            const ref = db.collection(COL.limits).doc('mail_global');
+            const gate = await db.runTransaction(async function (tx) {
+                const snap = await tx.get(ref);
+                const prev = snap.exists ? (snap.data() || {}) : {};
+                let start = Number(prev.windowStartMs);
+                let sent = Math.max(0, Math.floor(Number(prev.sent) || 0));
+                let suppressed = Math.max(0, Math.floor(Number(prev.suppressed) || 0));
+                if (!Number.isFinite(start) || info.nowMs - start >= 3600 * 1000 || info.nowMs < start) {
+                    start = info.nowMs;
+                    sent = 0;
+                }
+                if (sent >= mailMaxPerHour) {
+                    tx.set(ref, { windowStartMs: start, sent: sent, suppressed: suppressed + 1, updatedAtMs: info.nowMs });
+                    return { ok: false };
+                }
+                tx.set(ref, { windowStartMs: start, sent: sent + 1, suppressed: 0, updatedAtMs: info.nowMs });
+                return { ok: true, skippedBefore: suppressed };
+            });
+            if (!gate.ok) return { sent: false, why: 'mail_rate' };
+            const when = new Date(info.nowMs).toISOString();
+            const lines = [
+                (info.urgent ? 'URGENT: ' : '') + 'An audio room ' + (info.kind === 'speaker' ? 'speaker' : 'room') + ' was reported.',
+                'Room id: ' + info.roomId,
+                'Reported player: ' + (info.kind === 'speaker' ? maskUid(info.reportedUid) : '(whole room)'),
+                'Reason: ' + info.reason,
+                'Time: ' + when + ' (' + new Date(info.nowMs).toLocaleString('en-US', { timeZone: 'America/New_York' }) + ' ET)',
+                'Report id: ' + info.reportId,
+            ];
+            if (gate.skippedBefore > 0) lines.push(gate.skippedBefore + ' earlier audio room report alert(s) were not emailed because of the hourly email cap. See the reports queue.');
+            lines.push('Review it in the admin reports queue.');
+            await sendMail({
+                to: MAIL_TO,
+                subject: (info.urgent ? '[URGENT] ' : '') + 'Audio room report: ' + info.reason,
+                text: lines.join('\n'),
+            });
+            return { sent: true };
+        } catch (e) {
+            console.warn('[audioRooms] report email failed:', e && e.message);
+            return { sent: false, why: 'error' };
+        }
     }
 
     // ---------------------------------------------------------- signaling
@@ -1104,6 +1177,125 @@ function createAudioRoomHandlers(deps) {
     };
 }
 
+
+// Account deletion cleanup (privacy). Called from deleteAccount.purgeAccount.
+// - participant docs for the uid are deleted (raised hands go with them)
+// - live rooms the uid hosts are ended; present seats update room counts
+// - reactions, join-token sessions, rate-limit docs and room bans for the
+//   uid are deleted
+// - reports stay for moderation, with the uid and username replaced by the
+//   same deleted markers deleteAccount uses elsewhere
+// Idempotent. Uses direct writes, not the caller's batcher.
+async function cleanupAudioRoomsForAccount(db, uid, batcher) {
+    // deleteAccount's batcher works on the real SDK and on the deletion
+    // unit-test fake, whose refs have no update()/delete().
+    const drop = batcher && typeof batcher.remove === 'function'
+        ? function (ref) { return batcher.remove(ref); }
+        : function (ref) { return ref.delete(); };
+    const patch = batcher && typeof batcher.update === 'function'
+        ? function (ref, data) { return batcher.update(ref, data); }
+        : function (ref, data) { return ref.update(data); };
+    const out = { participants: 0, roomsEnded: 0, reactions: 0, sessions: 0, limits: 0, bans: 0, reportsMasked: 0 };
+    if (!db || typeof uid !== 'string' || !uid || uid.indexOf('/') !== -1) return out;
+    const nowMs = Date.now();
+    const rooms = db.collection(COL.rooms);
+
+    async function eachDoc(query, fn) {
+        const snap = await query.get();
+        for (const doc of snap.docs) await fn(doc);
+    }
+
+    // Rooms hosted by the uid.
+    await eachDoc(rooms.where('hostUid', '==', uid), async function (doc) {
+        const r = doc.data() || {};
+        if (r.status === 'live') {
+            await patch(doc.ref, { status: 'ended', endedAtMs: nowMs, endReason: 'host_deleted', participantCount: 0, speakerCount: 0 });
+            out.roomsEnded++;
+            const live = await db.collection(COL.sessions).where('roomId', '==', doc.id).get();
+            for (const s of live.docs) await drop(s.ref);
+        }
+        await patch(doc.ref, { hostUid: DELETED_UID, hostName: DELETED_LABEL });
+    });
+
+    // Seats. Participant doc ids are uids; the uid field is checked too.
+    const seats = new Map();
+    if (typeof db.collectionGroup === 'function') {
+        const byUid = await db.collectionGroup(COL.participants).where('uid', '==', uid).get();
+        byUid.docs.forEach(function (doc) { seats.set(doc.ref.path, doc); });
+    }
+    for (const entry of seats.values()) {
+        const path = entry.ref.path.split('/');
+        if (path[0] !== COL.rooms || path.length !== 4) continue;
+        const roomId = path[1];
+        const p = entry.data() || {};
+        const roomRef = rooms.doc(roomId);
+        const roomSnap = await roomRef.get();
+        const room = roomSnap.exists ? (roomSnap.data() || {}) : null;
+        if (room && room.status === 'live' && p.present === true) {
+            const upd = { participantCount: Math.max(0, (Number(room.participantCount) || 0) - 1) };
+            if (canPublishRole(p.role)) upd.speakerCount = Math.max(0, (Number(room.speakerCount) || 0) - 1);
+            await patch(roomRef, upd);
+        }
+        await drop(entry.ref);
+        out.participants++;
+        if (typeof db.collectionGroup === 'function') {
+            const reacts = await roomRef.collection(COL.reactions).where('uid', '==', uid).get();
+            for (const r of reacts.docs) { await drop(r.ref); out.reactions++; }
+        }
+    }
+
+    await eachDoc(db.collection(COL.sessions).where('uid', '==', uid), async function (doc) { await drop(doc.ref); out.sessions++; });
+    await eachDoc(db.collection(COL.limits).where('uid', '==', uid), async function (doc) { await drop(doc.ref); out.limits++; });
+    await eachDoc(db.collection(COL.bans).where('uid', '==', uid), async function (doc) { await drop(doc.ref); out.bans++; });
+    // Bans placed by the deleted uid on others stay (moderation), uid masked.
+    await eachDoc(db.collection(COL.bans).where('by', '==', uid), async function (doc) { await patch(doc.ref, { by: DELETED_UID }); });
+
+    const seen = new Set();
+    for (const field of ['reporterUid', 'reportedUid', 'roomOwnerUid']) {
+        const snap = await db.collection(COL.reports).where(field, '==', uid).get();
+        for (const doc of snap.docs) {
+            if (seen.has(doc.id)) continue;
+            seen.add(doc.id);
+            await maskReport(doc, uid);
+            out.reportsMasked++;
+        }
+    }
+    // Roster copies inside audio room reports.
+    const audioReports = await db.collection(COL.reports).where('source', 'in', ['audio_room', 'audio_room_speaker']).get();
+    for (const doc of audioReports.docs) {
+        if (seen.has(doc.id)) continue;
+        const ctx = (doc.data() || {}).contextMessages;
+        if (Array.isArray(ctx) && ctx.some(function (c) { return c && c.uid === uid; })) {
+            await maskReport(doc, uid);
+            seen.add(doc.id);
+            out.reportsMasked++;
+        }
+    }
+    return out;
+}
+
+async function maskReport(doc, uid) {
+    const r = doc.data() || {};
+    const upd = {};
+    if (r.reporterUid === uid) { upd.reporterUid = DELETED_UID; upd.reporterName = DELETED_LABEL; }
+    if (r.reportedUid === uid) { upd.reportedUid = DELETED_UID; upd.reportedName = DELETED_LABEL; }
+    if (r.roomOwnerUid === uid) upd.roomOwnerUid = DELETED_UID;
+    if (Array.isArray(r.contextMessages)) {
+        let changed = false;
+        const ctx = r.contextMessages.map(function (c) {
+            if (c && typeof c === 'object' && c.uid === uid) { changed = true; return Object.assign({}, c, { uid: DELETED_UID, username: DELETED_LABEL }); }
+            return c;
+        });
+        if (changed) upd.contextMessages = ctx;
+    }
+    if (Object.keys(upd).length) {
+        upd.accountDeletedMasked = true;
+        // reports is a retained collection: the deletion batcher refuses it,
+        // so mask with a direct write. The unit-test fake has no update().
+        if (typeof doc.ref.update === 'function') await doc.ref.update(upd);
+    }
+}
+
 module.exports = {
     CUTOVER_MS: CUTOVER_MS,
     DEFAULTS: DEFAULTS,
@@ -1114,4 +1306,7 @@ module.exports = {
     premiumRequired: premiumRequired,
     makeCloudflareSfu: makeCloudflareSfu,
     createAudioRoomHandlers: createAudioRoomHandlers,
+    cleanupAudioRoomsForAccount: cleanupAudioRoomsForAccount,
+    maskUid: maskUid,
+    MAIL_TO: MAIL_TO,
 };

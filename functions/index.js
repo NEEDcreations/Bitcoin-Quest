@@ -10886,6 +10886,22 @@ const audioRoomFns = require('./src/audioRooms').createAudioRoomHandlers({
     isGuest: function (context) { return guestGate.isGuestCaller(admin, context); },
     moderateText: require('./src/moderateText').moderateText,
     scanSeed: function (text) { return accountLock.scanFields({ text: text }, ['text']).hits.length > 0; },
+    // Report alerts use the same mail transport and config as forum alerts.
+    sendMail: async function (msg) {
+        let mail = null;
+        try { mail = functions.config().mail || null; } catch (e) { mail = null; }
+        if (!mail || !mail.user || !mail.pass) return { skipped: true };
+        const transporter = require('nodemailer').createTransport({
+            service: 'gmail',
+            auth: { user: mail.user, pass: mail.pass },
+        });
+        return transporter.sendMail({
+            from: '"Bitcoin Education Archive" <' + mail.user + '>',
+            to: msg.to,
+            subject: msg.subject,
+            text: msg.text,
+        });
+    },
 });
 const audioRoomCall = { enforceAppCheck: true };
 const audioRoomSfuCall = { enforceAppCheck: true, secrets: [audioRoomsSfuAppId, audioRoomsSfuAppSecret] };

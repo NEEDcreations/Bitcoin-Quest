@@ -1429,6 +1429,12 @@ async function purgeAccount({ db, bucket, authApi, uid, documentIdField, light }
         documentIdField,
         false
     );
+    // Audio rooms (phase 1): remove the player's seats, reactions, join
+    // tokens, rate limits and room bans, end rooms they host, and mask them
+    // in kept audio room reports. See src/audioRooms.js.
+    await batcher.flush();
+    await require('./audioRooms').cleanupAudioRoomsForAccount(db, uid, batcher);
+
     // Profile tree before the auth user. Cap subcollections stay until the
     // sign-in is gone, so a stopped call cannot reset them and keep the uid.
     await deleteUserTree(batcher, db.collection('users').doc(uid), documentIdField);

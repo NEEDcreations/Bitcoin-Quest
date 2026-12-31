@@ -64,6 +64,7 @@ let clock = CUTOVER - 24 * 3600 * 1000; // Dec 2? no: Jan 2 2027 00:00 ET
 let sfuCalls = [];
 let sfuSeq = 0;
 let sfuFail = false;
+let sentMail = [];
 const mockSfu = {
     newSession: async function () { sfuCalls.push(['newSession']); if (sfuFail) throw new Error('boom'); sfuSeq++; return { sessionId: 'sess' + sfuSeq + 'abcdef' }; },
     newTracks: async function (sid, body) { sfuCalls.push(['newTracks', sid, body]); return { sessionDescription: { type: 'answer', sdp: 'v=0' }, tracks: [] }; },
@@ -455,6 +456,117 @@ async function main() {
         assert.strictEqual(list.rooms.length, 0);
         rs = (await db.collection('audio_rooms').doc(room).get()).data();
         assert.strictEqual(rs.endReason, 'no_host');
+    });
+
+
+    // ---------------- follow-up: deletion cleanup, TTL, email alerts ----
+    const mailHandlers = audioRooms.createAudioRoomHandlers({
+        db: db, admin: admin, HttpsError: HttpsError,
+        now: function () { return clock; }, sfu: mockSfu,
+        moderateText: require('../functions/src/moderateText').moderateText,
+        mailMaxPerHour: 2,
+        sendMail: async function (msg) { sentMail.push(msg); },
+    });
+
+    await test('reactions carry expireAt (TTL field) about 60s ahead', async function () {
+        await clearAll();
+        await enable();
+        clock = CUTOVER - 86400000;
+        await adults(['hostA', 'lisA']);
+        room = await makeRoom('hostA');
+        await join('lisA', room);
+        const r = await handlers.audioRoomReact({ roomId: room, emoji: '🧡' }, ctx('lisA'));
+        const d = (await db.collection('audio_rooms').doc(room).collection('reactions').doc(r.id).get()).data();
+        assert.ok(d.expireAt && typeof d.expireAt.toMillis === 'function', 'expireAt timestamp');
+        assert.strictEqual(d.expireAt.toMillis(), clock + 60000);
+        const idx = JSON.parse(fs.readFileSync(path.join(root, 'firestore.indexes.json'), 'utf8'));
+        assert.ok(idx.fieldOverrides.some(function (f) { return f.collectionGroup === 'reactions' && f.fieldPath === 'expireAt' && f.ttl === true; }), 'TTL override declared');
+    });
+
+    await test('report email: masked reported uid, no reporter identity, hourly cap', async function () {
+        await clearAll();
+        await enable();
+        clock = CUTOVER - 86400000;
+        sentMail = [];
+        await adults(['hostA', 'reporterXYZ9', 'spkB']);
+        room = await makeRoom('hostA');
+        await join('reporterXYZ9', room);
+        await join('spkB', room);
+        await mailHandlers.audioRoomReport({ roomId: room, kind: 'speaker', targetUid: 'spkB', reason: 'minor_safety' }, ctx('reporterXYZ9'));
+        assert.strictEqual(sentMail.length, 1);
+        const m = sentMail[0];
+        assert.strictEqual(m.to, 'info.603btc@gmail.com');
+        assert.ok(m.subject.indexOf('URGENT') !== -1);
+        assert.ok(m.text.indexOf('Room id: ' + room) !== -1);
+        assert.ok(m.text.indexOf('Reason: minor_safety') !== -1);
+        assert.ok(m.text.indexOf('Time: ') !== -1);
+        assert.ok(m.text.indexOf(audioRooms.maskUid('spkB')) !== -1);
+        assert.ok(m.text.indexOf('spkB') === -1, 'reported uid not in full');
+        assert.ok(m.text.indexOf('reporterXYZ9') === -1 && m.text.indexOf('user_XYZ9') === -1, 'reporter identity absent');
+        await mailHandlers.audioRoomReport({ roomId: room, kind: 'room', reason: 'spam' }, ctx('reporterXYZ9'));
+        await mailHandlers.audioRoomReport({ roomId: room, kind: 'room', reason: 'spam' }, ctx('reporterXYZ9'));
+        assert.strictEqual(sentMail.length, 2, 'third alert capped');
+        assert.strictEqual((await db.collection('reports').get()).size, 3, 'reports still saved');
+        clock += 3600 * 1000 + 1000;
+        await mailHandlers.audioRoomReport({ roomId: room, kind: 'room', reason: 'spam' }, ctx('reporterXYZ9'));
+        assert.strictEqual(sentMail.length, 3);
+        assert.ok(sentMail[2].text.indexOf('1 earlier audio room report alert(s) were not emailed') !== -1);
+    });
+
+    await test('report still succeeds when email fails or no transport exists', async function () {
+        const boom = audioRooms.createAudioRoomHandlers({
+            db: db, admin: admin, HttpsError: HttpsError, now: function () { return clock; }, sfu: mockSfu,
+            sendMail: async function () { throw new Error('smtp down'); },
+        });
+        const r = await boom.audioRoomReport({ roomId: room, kind: 'room', reason: 'spam' }, ctx('reporterXYZ9'));
+        assert.strictEqual(r.reported, true);
+    });
+
+    await test('account deletion removes audio room data, ends hosted rooms, masks kept reports', async function () {
+        await clearAll();
+        await enable({ createsPerDay: 10 });
+        clock = CUTOVER - 86400000;
+        await adults(['hostA', 'goneU', 'otherB', 'hostC']);
+        const roomA = await makeRoom('hostA');
+        await join('goneU', roomA);
+        await join('otherB', roomA);
+        await handlers.audioRoomRaiseHand({ roomId: roomA }, ctx('goneU'));
+        await handlers.audioRoomReact({ roomId: roomA, emoji: '👏' }, ctx('goneU'));
+        await handlers.audioRoomReact({ roomId: roomA, emoji: '👏' }, ctx('otherB'));
+        await handlers.audioRoomReport({ roomId: roomA, kind: 'speaker', targetUid: 'goneU', reason: 'spam' }, ctx('otherB'));
+        await handlers.audioRoomReport({ roomId: roomA, kind: 'room', reason: 'spam' }, ctx('goneU'));
+        const roomG = await makeRoom('goneU');
+        await join('otherB', roomG);
+        const roomC = await makeRoom('hostC');
+        await join('otherB', roomC);
+        await handlers.audioRoomRemove({ roomId: roomC, targetUid: 'goneU' }, ctx('hostC')).catch(function () {});
+        await db.collection('audio_room_bans').doc(roomC + '_goneU').set({ roomId: roomC, uid: 'goneU', by: 'hostC', atMs: clock });
+        const before = (await db.collection('audio_rooms').doc(roomA).get()).data();
+
+        const del = require('../functions/src/deleteAccount');
+        await del.purgeAccount({ db: db, bucket: null, authApi: { deleteUser: async function () {} }, uid: 'goneU', documentIdField: admin.firestore.FieldPath.documentId() });
+
+        const parts = await db.collectionGroup('participants').where('uid', '==', 'goneU').get();
+        assert.strictEqual(parts.docs.filter(function (d) { return d.ref.path.indexOf('audio_rooms/') === 0; }).length, 0, 'seats deleted');
+        const reacts = await db.collection('audio_rooms').doc(roomA).collection('reactions').get();
+        assert.strictEqual(reacts.size, 1, 'only the other player reaction stays');
+        assert.strictEqual((await db.collection('audio_room_sessions').where('uid', '==', 'goneU').get()).size, 0);
+        assert.strictEqual((await db.collection('audio_room_limits').where('uid', '==', 'goneU').get()).size, 0);
+        assert.strictEqual((await db.collection('audio_room_bans').where('uid', '==', 'goneU').get()).size, 0);
+        const g = (await db.collection('audio_rooms').doc(roomG).get()).data();
+        assert.strictEqual(g.status, 'ended');
+        assert.strictEqual(g.endReason, 'host_deleted');
+        assert.strictEqual(g.hostUid, 'deleted');
+        assert.strictEqual((await db.collection('audio_room_sessions').where('roomId', '==', roomG).get()).size, 0, 'sessions in ended room revoked');
+        const a = (await db.collection('audio_rooms').doc(roomA).get()).data();
+        assert.strictEqual(a.status, 'live');
+        assert.strictEqual(a.participantCount, before.participantCount - 1);
+        const reps = await db.collection('reports').get();
+        assert.strictEqual(reps.size, 2, 'reports kept');
+        const all = JSON.stringify(reps.docs.map(function (d) { return d.data(); }));
+        assert.ok(all.indexOf('goneU') === -1, 'deleted uid masked in reports');
+        assert.ok(all.indexOf('user_oneU') === -1, 'deleted username masked in reports');
+        assert.ok((await db.collection('audio_rooms').doc(roomA).collection('participants').doc('otherB').get()).exists, 'others untouched');
     });
 
     await test('no network calls were made', async function () {
