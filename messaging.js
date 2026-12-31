@@ -1762,6 +1762,7 @@ function showDMWindow(convoId, otherUid, otherName, myUid, myName) {
             if (!dmWin) return;
             var safetyBanner = dmWin.querySelector('div[style*="rgba(234,179,8,0.1)"]');
             if (safetyBanner) {
+                safetyBanner.classList.add('buddy-dm-banner');
                 safetyBanner.style.background = 'rgba(34,197,94,0.08)';
                 safetyBanner.style.borderColor = 'rgba(34,197,94,0.2)';
                 safetyBanner.style.color = '#22c55e';
