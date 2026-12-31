@@ -1176,6 +1176,49 @@ async function main() {
         assert.strictEqual(bad.aiListening, false, 'only boolean true turns it on');
     });
 
+    await test('Host handoff: Firestore transaction transfers host and closes media sessions', async function () {
+        await clearAll();
+        await enable();
+        clock = CUTOVER - 86400000;
+        await adults(['hostA', 'lisA', 'hostB']);
+        const room = await makeRoom('hostA');
+        await join('hostA', room);
+        await join('lisA', room);
+        const hostMedia = await mediaOf(room, 'hostA');
+        const listenerMedia = await mediaOf(room, 'lisA');
+        assert.ok(hostMedia && listenerMedia);
+        await db.collection('audio_room_media').doc(room + '__hostA').set({ publishedMid: '1' }, { merge: true });
+        await db.collection('audio_room_media').doc(room + '__lisA').set({ subscribedMids: ['11'] }, { merge: true });
+        sfuCalls = [];
+        const moved = await handlers.audioRoomLeave({ roomId: room, handoff: true }, ctx('hostA'));
+        assert.strictEqual(moved.transferred, true);
+        let r = (await db.collection('audio_rooms').doc(room).get()).data();
+        assert.strictEqual(r.status, 'live');
+        assert.strictEqual(r.hostUid, 'lisA');
+        assert.strictEqual((await part(room, 'lisA')).role, 'host');
+        assert.strictEqual((await part(room, 'hostA')).present, false);
+        assert.strictEqual(await mediaOf(room, 'hostA'), null);
+        assert.ok(closedSids().includes(hostMedia.cfSessionId));
+        const sessions = (await db.collection('audio_room_sessions').where('uid', '==', 'hostA').get()).docs
+            .filter(function (d) { return d.data().roomId === room; });
+        assert.strictEqual(sessions.length, 0);
+        await handlers.audioRoomLeave({ roomId: room, handoff: true }, ctx('hostA'));
+        assert.strictEqual((await db.collection('audio_rooms').doc(room).get()).data().status, 'live');
+
+        const last = await handlers.audioRoomLeave({ roomId: room, handoff: true }, ctx('lisA'));
+        assert.strictEqual(last.ended, true);
+        r = (await db.collection('audio_rooms').doc(room).get()).data();
+        assert.strictEqual(r.status, 'ended');
+        assert.strictEqual(await mediaOf(room, 'lisA'), null);
+        assert.ok(closedSids().includes(listenerMedia.cfSessionId));
+
+        const explicit = await makeRoom('hostB');
+        await join('hostB', explicit);
+        await join('lisA', explicit);
+        const ended = await handlers.audioRoomLeave({ roomId: explicit }, ctx('hostB'));
+        assert.strictEqual(ended.ended, true, 'explicit host leave still ends the room');
+    });
+
     await test('no network calls were made', async function () {
         assert.deepStrictEqual(blockedHosts, []);
     });

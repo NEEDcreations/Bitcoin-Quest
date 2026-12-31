@@ -536,6 +536,126 @@ function createAudioRoomHandlers(deps) {
         };
     }
 
+    // Red Team review required: automatic host handoff changes room roles.
+    // The server alone chooses the successor; the client cannot name one.
+    function hostAbsent(host, r, nowMs) {
+        if (!host || host.present !== true || host.role !== 'host') return true;
+        if (host.hiddenAtMs && nowMs - Number(host.hiddenAtMs) >= 120000) return true;
+        const last = Number(host.lastSeenMs) || Number(r.createdAtMs) || 0;
+        return nowMs - last > 120000;
+    }
+
+    async function handoffHost(roomId, hostUid, nowMs, cfg, requireAbsence) {
+        const result = await db.runTransaction(async function (tx) {
+            const ref = roomRef(roomId);
+            const [roomSnap, partsSnap] = await Promise.all([
+                tx.get(ref),
+                tx.get(ref.collection(COL.participants).where('present', '==', true)),
+            ]);
+            if (!roomSnap.exists) return { ended: false, transferred: false };
+            const r = roomSnap.data() || {};
+            if (r.status !== 'live' || r.hostUid !== hostUid) return { ended: false, transferred: false };
+            const all = [];
+            partsSnap.forEach(function (doc) {
+                all.push(Object.assign({}, doc.data() || {}, { uid: doc.id }));
+            });
+            const host = all.find(function (x) { return x.uid === hostUid; }) || null;
+            if (requireAbsence && !hostAbsent(host, r, nowMs)) return { ended: false, transferred: false };
+
+            const priority = { cohost: 0, speaker: 1, listener: 2 };
+            const staleMs = Math.max(120000, cfg.staleParticipantSeconds * 1000);
+            const remaining = all.filter(function (x) {
+                return x.uid !== hostUid && x.present === true && x.removed !== true &&
+                    nowMs - (Number(x.lastSeenMs) || 0) <= staleMs;
+            });
+            function tenure(x) {
+                if (x.role === 'listener') return Number(x.joinedAtMs) || 0;
+                return Number(x.speakerSinceMs || x.roleChangedAtMs || x.joinedAtMs) || 0;
+            }
+            remaining.sort(function (a, b) {
+                const pa = priority[a.role] != null ? priority[a.role] : 3;
+                const pb = priority[b.role] != null ? priority[b.role] : 3;
+                return pa - pb || tenure(a) - tenure(b) || a.uid.localeCompare(b.uid);
+            });
+
+            let successor = null;
+            for (const candidate of remaining) {
+                if (priority[candidate.role] == null || candidate.mutedByMod === true) continue;
+                const needsPremium = premiumRequired(nowMs, cutoverMs);
+                const reads = [
+                    tx.get(db.collection(COL.users).doc(candidate.uid)),
+                    tx.get(db.collection(COL.ledger).doc(candidate.uid)),
+                    tx.get(db.collection(COL.locks).doc(candidate.uid)),
+                    tx.get(db.collection(COL.bans).doc(roomId + '_' + candidate.uid)),
+                ];
+                if (needsPremium) reads.push(tx.get(db.collection(COL.entitlements).doc(candidate.uid)));
+                const docs = await Promise.all(reads);
+                if (!docs[0].exists || docs[3].exists) continue;
+                const u = docs[0].data() || {};
+                const ledger = docs[1].exists ? docs[1].data() || {} : {};
+                const ent = needsPremium && docs[4].exists ? docs[4].data() || {} : null;
+                if (!hasUsername(u) || bannedUser(u, ledger) || (docs[2].exists && (docs[2].data() || {}).locked === true)) continue;
+                if (!adultStatus(u).adult || paidPremiumLifetime.isMinorOrClassroom(u, ent)) continue;
+                if (needsPremium && !paidPremiumLifetime.isPaidPremium(ent, u, nowMs)) continue;
+                successor = candidate;
+                break;
+            }
+
+            if (host) {
+                tx.set(partRef(roomId, hostUid), {
+                    present: false, leftAtMs: nowMs, handRaised: false, cfSessionId: null,
+                    role: 'listener', hiddenAtMs: null,
+                }, { merge: true });
+            }
+            if (!successor) {
+                tx.update(ref, {
+                    status: 'ended', endedAtMs: nowMs,
+                    endReason: remaining.length ? 'no_host' : 'empty',
+                    participantCount: 0, speakerCount: 0,
+                });
+                return { ended: true, transferred: false, host: host };
+            }
+            const name = String(successor.username || 'Player');
+            tx.set(partRef(roomId, successor.uid), {
+                role: 'host', handRaised: false, roleChangedAtMs: nowMs,
+                roleChangedBy: 'host_away',
+                speakerSinceMs: Number(successor.speakerSinceMs) || nowMs,
+            }, { merge: true });
+            const active = all.filter(function (x) { return x.uid !== hostUid && x.present === true && x.removed !== true; });
+            tx.update(ref, {
+                hostUid: successor.uid,
+                hostName: name,
+                hostChangedAtMs: nowMs,
+                hostChangedReason: 'host_away',
+                hostChangeSeq: (Number(r.hostChangeSeq) || 0) + 1,
+                participantCount: active.length,
+                speakerCount: active.filter(function (x) { return x.uid === successor.uid || canPublishRole(x.role); }).length,
+            });
+            return { ended: false, transferred: true, host: host, newHostName: name };
+        });
+        if (result.host) {
+            await revokeSessions(roomId, hostUid, nowMs);
+            await closeParticipantSession(roomId, hostUid);
+        }
+        if (result.ended) {
+            await closeRoomSessions(roomId);
+            const sessions = await db.collection(COL.sessions).where('roomId', '==', roomId).get();
+            if (!sessions.empty) {
+                const batch = db.batch();
+                sessions.forEach(function (doc) { batch.delete(doc.ref); });
+                await batch.commit();
+            }
+            const parts = await roomRef(roomId).collection(COL.participants).where('present', '==', true).get();
+            if (!parts.empty) {
+                const batch = db.batch();
+                parts.forEach(function (doc) { batch.update(doc.ref, { present: false, leftAtMs: nowMs }); });
+                await batch.commit();
+            }
+        }
+        delete result.host;
+        return result;
+    }
+
     // Ends a live room and revokes every session in it.
     async function endRoomInternal(roomId, reason, nowMs) {
         const ref = roomRef(roomId);
@@ -575,6 +695,19 @@ function createAudioRoomHandlers(deps) {
             await endRoomInternal(roomId, 'time_limit', nowMs);
             return null;
         }
+        if (room.hostHandoffEnabled === true) {
+            const hs = await partRef(roomId, room.hostUid).get();
+            const h = hs.exists ? hs.data() || {} : null;
+            if (hostAbsent(h, room, nowMs)) {
+                const moved = await handoffHost(roomId, room.hostUid, nowMs, cfg, true);
+                if (moved.ended) return null;
+                const latest = await roomRef(roomId).get();
+                const next = latest.exists ? latest.data() || {} : null;
+                if (!next || next.status !== 'live') return null;
+                next._id = roomId;
+                return next;
+            }
+        }
         const mods = await roomRef(roomId).collection(COL.participants).where('present', '==', true).get();
         let modSeen = 0;
         let anyMod = false;
@@ -598,6 +731,12 @@ function createAudioRoomHandlers(deps) {
             }
         } else if (room.emptySinceMs) {
             await roomRef(roomId).update({ emptySinceMs: null });
+        }
+        // The new UI's host is present and connected; skip only the old
+        // no-moderator grace period. Empty-room cleanup above still applies.
+        if (room.hostHandoffEnabled === true) {
+            room._id = roomId;
+            return room;
         }
         const graceMs = cfg.hostGraceSeconds * 1000;
         const since = anyMod ? modSeen : (Number(room.createdAtMs) || 0);
@@ -865,6 +1004,8 @@ function createAudioRoomHandlers(deps) {
                 handRaised: false,
                 mutedByMod: p && role !== 'listener' ? p.mutedByMod === true : false,
                 joinedAtMs: rejoining ? (Number(p.joinedAtMs) || g.nowMs) : g.nowMs,
+            speakerSinceMs: canPublishRole(role) ? ((rejoining && Number(p.speakerSinceMs || p.roleChangedAtMs || p.joinedAtMs)) || g.nowMs) : null,
+            hiddenAtMs: null,
                 lastSeenMs: g.nowMs,
             };
             tx.set(partRef(roomId, g.uid), next, { merge: true });
@@ -953,6 +1094,14 @@ function createAudioRoomHandlers(deps) {
         const uid = requireAuth(context);
         const roomId = requireRoomId(data);
         const nowMs = nowFn();
+        if (data && data.handoff === true) {
+            const before = await roomRef(roomId).get();
+            const r = before.exists ? before.data() || {} : null;
+            if (r && r.status === 'live' && r.hostUid === uid) {
+                const moved = await handoffHost(roomId, uid, nowMs, await loadConfig(), false);
+                return Object.assign({ left: true }, moved);
+            }
+        }
         const p = await markLeft(roomId, uid, nowMs);
         await revokeSessions(roomId, uid, nowMs);
         if (p) await closeParticipantSession(roomId, uid);
@@ -979,6 +1128,12 @@ function createAudioRoomHandlers(deps) {
         const roomId = requireRoomId(data);
         const m = await requirePresent(g, roomId);
         const upd = { lastSeenMs: g.nowMs };
+        if (data && data.hostHandoff === true && m.room.hostHandoffEnabled !== true) {
+            await roomRef(roomId).update({ hostHandoffEnabled: true });
+        }
+        if (data && typeof data.hidden === 'boolean') {
+            upd.hiddenAtMs = data.hidden ? (Number(m.part.hiddenAtMs) || g.nowMs) : null;
+        }
         if (typeof (data && data.selfMuted) === 'boolean' && canPublishRole(m.part.role)) upd.selfMuted = data.selfMuted;
         await partRef(roomId, g.uid).set(upd, { merge: true });
         const fresh = (await partRef(roomId, g.uid).get()).data() || {};
@@ -1083,6 +1238,7 @@ function createAudioRoomHandlers(deps) {
                 role: to,
                 handRaised: false,
                 roleChangedAtMs: g.nowMs,
+                speakerSinceMs: canPublishRole(to) ? (canPublishRole(t.role) ? (Number(t.speakerSinceMs || t.roleChangedAtMs || t.joinedAtMs) || g.nowMs) : g.nowMs) : null,
                 roleChangedBy: actorUid,
                 mutedByMod: to === 'listener' ? false : t.mutedByMod === true,
             }, { merge: true });
@@ -1554,6 +1710,8 @@ function createAudioRoomHandlers(deps) {
             const parts = await roomRef(doc.id).collection(COL.participants).where('present', '==', true).get();
             for (const pd of parts.docs) {
                 const p = pd.data() || {};
+                // refreshRoom hands the room off if this host remains away.
+                if (live.hostHandoffEnabled === true && p.role === 'host') continue;
                 if (nowMs - (Number(p.lastSeenMs) || 0) > cfg.staleParticipantSeconds * 1000) {
                     await markLeft(doc.id, pd.id, nowMs);
                 }

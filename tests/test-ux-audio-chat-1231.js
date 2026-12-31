@@ -147,6 +147,52 @@ async function runHandoffChecks(ok) {
   ok('configured stage cap never exceeds six',mod.readConfig({maxSpeakers:10}).maxSpeakers===6);
   ok('actual public status contains only the on/off boolean',JSON.stringify(pub)==='{"enabled":true}');
 
+  seed([['Listener','listener',1],['NewSpeaker','speaker',20,{speakerSinceMs:clock-1000}],['OldSpeaker','speaker',30,{speakerSinceMs:clock-90000}],['Co','cohost',40]]);
+  let r=await leave('host');
+  ok('away host passes room to co-host',r.transferred&&room().hostUid==='Co'&&part('Co').role==='host'&&!part('host').present&&part('host').role==='listener');
+  await leave('host');
+  ok('repeated departure by former host does not end room',room().status==='live'&&room().hostUid==='Co');
+
+  seed([['Listener','listener',1],['NewSpeaker','speaker',2,{speakerSinceMs:clock-1000}],['OldSpeaker','speaker',30,{speakerSinceMs:clock-90000}]]);
+  await leave('host');
+  ok('longest-serving speaker is next',room().hostUid==='OldSpeaker');
+
+  seed([['First','listener',1],['Second','listener',2]]);
+  await leave('host');
+  ok('listener inherits when no speaker remains',room().status==='live'&&room().hostUid==='First'&&room().speakerCount===1&&room().participantCount===2);
+
+  seed([]);
+  r=await leave('host');
+  ok('room ends when nobody remains',r.ended&&room().status==='ended');
+
+  seed([['Removed','cohost',1,{removed:true}],['Minor','cohost',2],['Banned','speaker',3],['Muted','speaker',4,{mutedByMod:true}],['Good','speaker',5]]);
+  store.get('users/Minor').under13=true;
+  store.get('users/Minor').ageUnder18=true;
+  store.set('audio_room_bans/'+id+'_Banned',{uid:'Banned'});
+  await leave('host');
+  ok('removed, minor, banned and moderator-muted players do not inherit',room().hostUid==='Good');
+
+  seed([['Speaker','speaker',1]]);
+  await h.audioRoomHeartbeat({roomId:id,hidden:true,hostHandoff:true},ctx('host'));
+  clock+=60000;
+  await h.audioRoomHeartbeat({roomId:id,hidden:false},ctx('ListenerDummy')).catch(()=>{});
+  ok('room keeps host before two minutes',room().hostUid==='host');
+  clock+=60001;
+  part('Speaker').lastSeenMs=clock;
+  await h.audioRoomHeartbeat({roomId:id,hidden:true,hostHandoff:true},ctx('Speaker'));
+  ok('server hands off even if hidden host timer stalls',room().hostUid==='Speaker'&&room().status==='live');
+
+  seed([['Co','cohost',1]]);
+  await h.audioRoomHeartbeat({roomId:id,hidden:true,hostHandoff:true},ctx('host'));
+  clock+=30000;
+  await h.audioRoomHeartbeat({roomId:id,hidden:false,hostHandoff:true},ctx('host'));
+  clock+=30000;
+  await h.audioRoomHeartbeat({roomId:id,hostHandoff:true},ctx('Co'));
+  ok('host returning before two minutes keeps the room',room().hostUid==='host'&&!part('host').hiddenAtMs);
+
+  seed([['Co','cohost',1]]);
+  await leave('Co');
+  ok('non-host cannot transfer another player’s room',room().hostUid==='host');
 }
 
 function runServerChecks(ok){ return (async function () {
