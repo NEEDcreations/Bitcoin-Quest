@@ -105,6 +105,8 @@ function headStartTotals(extra) {
 }
 
 const badgeAdmin = {
+    // Signed-in account for the guest gate (an email sign-in on record).
+    auth: function () { return { getUser: async function (uid) { return { uid: uid, providerData: [{ providerId: 'password' }] }; } }; },
     firestore: {
         FieldValue: {
             serverTimestamp: function () { return { _serverTimestamp: true }; },
@@ -314,7 +316,7 @@ test('Normie and Curious are off the contributeFavor whitelist and still award n
     assert.ok(favor.LEVEL_TIERS.level_up.indexOf('Normie') === -1);
     assert.ok(favor.LEVEL_TIERS.level_up.indexOf('Curious') === -1);
     assert.deepStrictEqual(favor.LEVEL_TIERS.level_up_5, ['Maxi', 'Maxi II', 'Maxi III']);
-    assert.deepStrictEqual(favor.LEVEL_TIERS.level_up_10, ['Papa John', 'Full Node', 'Whale', 'Sovereign', 'Cypherpunk', 'Satoshi']);
+    assert.deepStrictEqual(favor.LEVEL_TIERS.level_up_10, ['Papa John', 'Full Node', 'Whale', 'Sovereign', 'Cypherpunk', 'Satoshi', 'Pepe Stack', 'UTXO Hero']);
 
     const pleb = favor.planLevelFavor(0, 144);
     assert.strictEqual(pleb.length, 1);

@@ -27,6 +27,8 @@ const APP_QUESTIONS = {
     donate: ["What is the donate page?", "How do I donate to the archive?"],
     referral: ["What is the invite-friends reward?", "How do I invite friends to Bitcoin Quest?"],
     sats: ["What is the claim-sats page?", "How do I claim sats in the app?"],
+    "age-check": ["What is the Quick age check?", "How does the Quick age check work?"],
+    "busy-rewards": ["What does Busy right now mean?", "What should I do if rewards are busy?"],
     xp: ["What are XP and points in Bitcoin Quest?", "How do XP and points work in the app?"],
     "first-purchase": ["What is the first-purchase lesson?", "How do I open the first-purchase lesson?"],
     audio: ["What are sound effects in Bitcoin Quest?", "How do I control sound effects?"],
@@ -50,6 +52,8 @@ const APP_QUESTIONS = {
     "quest-hub": ["What does the Quest Hub contain?", "How do I open the Quest Hub?"],
     "onboarding-intro": ["What is the welcome tour?", "How do I start the welcome tour?"],
     faq: ["What is the FAQ and guide?", "How do I open the FAQ?"],
+    "patch-notes": ["Where are the Patch Notes?", "How do I open Patch Notes?"],
+    resets: ["What is the Resets, Timelines & Odds page?", "How do I open Resets, Timelines & Odds?"],
     shortcuts: ["What are the keyboard shortcuts?", "How do I see the keyboard shortcuts?"],
     "ln-address": ["What is a Lightning address in the app?", "How do I set a Lightning address?"],
     predictions: ["What is the price prediction game?", "How do I play the price prediction game?"],
@@ -66,6 +70,7 @@ const APP_QUESTIONS = {
     favor: ["What does Satoshi's Favor do in the app?", "How do I open Satoshi's Favor?"],
     nook: ["What is inside Nacho's Nook?", "How do I open Nacho's Nook?"],
     tv: ["Where is Timechain TV in the app?", "How do I open Timechain TV?"],
+    "tctv-pot": ["What is the pot of sats on Timechain TV?", "How does the pot of sats work?"],
     buddy: ["What is Bitcoin Buddy?", "How do I find a Bitcoin buddy?"],
     faction: ["What is a faction on Bitcoin Quest?", "How do I choose a faction?"],
     trails: ["What are Nacho's Trails?", "How do I start a Nacho Trail?"],
@@ -310,7 +315,7 @@ async function main() {
         const merged = [];
         const local = new Set();
         function addAlt(phrase) {
-            if (merged.length >= 6) return;
+            if (merged.length >= (entry.maxAlts || 6)) return;
             const fitted = fitQuestion(phrase);
             if (!fitted) return;
             const key = foldKey(fitted);

@@ -10,6 +10,7 @@
 // publishShoutoutOnce writes them. This file only decides the post.
 
 const { chatTextBlocked } = require('./chatProfanity');
+const seedGuard = require('./seedGuard');
 
 function safeName(name) {
     return String(name || 'a Bitcoiner').replace(/[\r\n<>]/g, ' ').trim().slice(0, 40) || 'a Bitcoiner';
@@ -285,7 +286,13 @@ function planActivityShoutout(input) {
     const name = sanitizeActivityName(rawName);
     if (!name) return { post: false, reason: 'no_user' };
     if (chatTextBlocked(name)) return { post: false, reason: 'profanity' };
+    if (src.item.seedBlocked === true || src.accountLocked === true) {
+        return { post: false, reason: src.accountLocked === true && src.item.seedBlocked !== true ? 'locked' : 'seed' };
+    }
     const rawTitle = src.item.title;
+    if (String(rawTitle || '') === seedGuard.BLOCKED_TEXT || seedGuard.hasSeedPhrase(String(rawTitle || ''))) {
+        return { post: false, reason: 'seed' };
+    }
     const blocked = chatTextBlocked(String(rawTitle || ''));
     if (blocked) return { post: false, reason: blocked };
     let title = sanitizeActivityTitle(rawTitle);
