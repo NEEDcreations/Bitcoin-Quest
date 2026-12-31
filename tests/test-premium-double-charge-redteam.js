@@ -181,7 +181,7 @@ test('M2: in-app and public checkout for the same verified email share open sess
     // NEW-H1: an unauthenticated public caller is refused instead of receiving the in-app session.
     const b = await f.pub('monthly');
     assert.strictEqual(b.url, null, 'public checkout does not receive the in-app open session');
-    assert.strictEqual(b.refused, true);
+    assert.deepStrictEqual(b, { signInRequired: true, url: null, message: 'Sign in to Bitcoin Quest to continue with this email.' });
     assert.strictEqual(openSessions(f), 1);
     const g = await make();
     const p = await g.pub('yearly');
@@ -242,7 +242,7 @@ test('M3: email verification (first status read with a verified email) cancels t
     assert.strictEqual(refundPosts(f), 0);
     // Later public checkout for that email is linked and blocked by the live subscription.
     const again = await f.pub('monthly');
-    assert.strictEqual(again.portal, true);
+    assert.strictEqual(again.signInRequired, true);
 });
 
 // ---------- M4 ----------
@@ -455,6 +455,26 @@ test('NEW-L2: when an email moves to another account, its email-to-account link 
     const link = await f.get('premium_checkout_sessions', 'link_' + ek);
     assert.strictEqual(link.uid, f.uid);
     assert.notStrictEqual(link.account, 'u_someoneelse');
+});
+
+test('R3-L2: open checkout and existing subscriber get the same public sign-in response', async () => {
+    const expected = { ok: true, signInRequired: true, url: null, message: 'Sign in to Bitcoin Quest to continue with this email.' };
+    const open = await make();
+    await open.buy('monthly');
+    const sub = await make();
+    const first = await sub.buy('monthly');
+    const paid = await sub.pay(first.orderId);
+    assert.strictEqual((await sub.h.handleStripeEvent(paid.completion)).outcome, 'granted');
+    for (const plan of ['monthly', 'yearly']) {
+        const a = await open.publicHttp(plan);
+        const b = await sub.publicHttp(plan);
+        assert.strictEqual(a.code, 200);
+        assert.strictEqual(b.code, 200);
+        assert.deepStrictEqual(a.body, expected);
+        assert.deepStrictEqual(b.body, expected);
+        assert.strictEqual(JSON.stringify(a.body), JSON.stringify(b.body));
+    }
+    assert.strictEqual(openSessions(open), 1);
 });
 
 (async () => {

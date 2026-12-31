@@ -56,7 +56,7 @@ for (const status of ['active', 'trialing', 'past_due', 'unpaid']) {
         const before = sessions(f);
         const r = await f.publicHttp('yearly');
         assert.strictEqual(r.code, 200);
-        assert.strictEqual(r.body.portal, true);
+        assert.deepStrictEqual(r.body, { ok: true, signInRequired: true, url: null, message: 'Sign in to Bitcoin Quest to continue with this email.' });
         assert.strictEqual(r.body.signInRequired, true);
         assert.strictEqual(r.body.url, null);
         assert.strictEqual(sessions(f), before);
@@ -102,7 +102,7 @@ test('public checkout sees an in-app subscription for the same verified email, a
     const paid = await f.pay(o.orderId);
     await f.h.handleStripeEvent(paid.completion);
     const r = await f.pub('monthly');
-    assert.strictEqual(r.portal, true);
+    assert.deepStrictEqual(r, { signInRequired: true, url: null, message: "Sign in to Bitcoin Quest to continue with this email." });
 
     const g = await make();
     const p = await g.pub('monthly');

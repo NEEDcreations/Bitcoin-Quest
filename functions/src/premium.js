@@ -809,7 +809,7 @@ function createPremiumHandlers(deps) {
         if (!who.uid) {
             // The public page has not verified that the visitor owns this email.
             // Never hand an anonymous visitor a billing portal session.
-            return { portal: true, signInRequired: true, url: null, plan: q.plan, message: 'This email already has a Premium subscription. Sign in to Bitcoin Quest and open Manage subscription.' };
+            return { signInRequired: true, url: null, message: 'Sign in to Bitcoin Quest to continue with this email.' };
         }
         if (!cfg.stripePortalConfigId) {
             return { portal: true, url: null, plan: q.plan, message: message + ' Billing management opens soon.' };
@@ -879,7 +879,7 @@ function createPremiumHandlers(deps) {
         return true;
     }
     function refuseLinkedSession() {
-        return { url: null, signInRequired: true, refused: true, message: 'A checkout for this email is already open in the Bitcoin Quest app. Finish it there, or sign in to Bitcoin Quest.' };
+        return { signInRequired: true, url: null, message: 'Sign in to Bitcoin Quest to continue with this email.' };
     }
 
     async function startOrder(q, who, cfg, nowMs, src, channel) {
@@ -1613,12 +1613,10 @@ function createPremiumHandlers(deps) {
             // site, staging, or a Pages preview). corsOk already checked it.
             const origin = (req.get ? req.get('origin') : req.headers.origin) || '';
             const out = await publicCheckout(body, clientIp(req), origin);
-            if (out.refused) {
-                res.status(200).json({ ok: true, refused: true, signInRequired: true, url: null, message: out.message });
-                return;
-            }
-            if (out.portal) {
-                res.status(200).json({ ok: true, portal: true, signInRequired: true, url: null, plan: out.plan, message: out.message });
+            // R3-L2: one response for subscribers and for an email with an open
+            // in-app checkout, so the public response does not tell them apart.
+            if (out.portal || out.signInRequired) {
+                res.status(200).json({ ok: true, signInRequired: true, url: null, message: 'Sign in to Bitcoin Quest to continue with this email.' });
                 return;
             }
             res.status(200).json({ ok: true, url: out.url, amountCents: out.amountCents, plan: out.plan });

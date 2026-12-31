@@ -213,6 +213,22 @@ function run(hostname, search, reply, plan, opts) {
         ['founders_sign_in', 'founders_busy', 'hold_exists_ip', 'rate_limited_global'].forEach(function (k) { assert.ok(js.indexOf(k + ':') !== -1, k); });
     });
 
+    const signIn = await run('bitcoin-quest-staging.web.app', '', { ok: true, signInRequired: true, url: null, message: 'Sign in to Bitcoin Quest to continue with this email.' }, 'monthly');
+    const legacyPortal = await run('bitcoin-quest-staging.web.app', '', { ok: true, portal: true, url: null }, 'monthly');
+    test('R3-L1: signInRequired with no URL tells the buyer to sign in, like the portal case', function () {
+        assert.strictEqual(signIn.assigned, null);
+        assert.strictEqual(signIn.msg.textContent, 'Sign in to Bitcoin Quest to continue with this email.');
+        assert.strictEqual(signIn.msg.textContent, legacyPortal.msg.textContent);
+        assert.strictEqual(signIn.msg.className, legacyPortal.msg.className);
+        assert.strictEqual(signIn.nodes.pmSubmit.disabled, false);
+        assert.strictEqual(signIn.sent.length, 1);
+    });
+    const unsafe = await run('bitcoin-quest-staging.web.app', '', { ok: false, signInRequired: true, url: null, reason: 'checkout_closed' }, 'monthly');
+    test('R3-L1: signInRequired on a failed response still shows the error', function () {
+        assert.strictEqual(unsafe.assigned, null);
+        assert.ok(/opens soon/.test(unsafe.msg.textContent));
+    });
+
     function loadReturn(search, href) {
         const nodes = {};
         function el(id) {
@@ -278,7 +294,7 @@ function run(hostname, search, reply, plan, opts) {
         assert.ok(/#pmReceived \.signin\{min-height:44px;min-width:44px/.test(html));
         assert.ok(/@media \(prefers-color-scheme: light\)/.test(html));
         assert.ok(html.indexOf('Payment received') !== -1);
-        assert.ok(/premium\.js\?v=20261231_v2947/.test(html));
+        assert.ok(/premium\.js\?v=20261231_v2954/.test(html));
     });
 
     test("Legal Founders' line (L5) is in the page, hidden until Founders' Lifetime is selected; shared text unchanged", function () {

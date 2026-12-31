@@ -174,8 +174,8 @@
       credentials: 'omit'
     }).then(function (r) { return r.json().catch(function () { return {}; }); })
       .then(function (out) {
-        if (out && out.ok && out.portal === true) {
-          msg.textContent = 'This email already has a Premium subscription. Sign in to Bitcoin Quest and open Manage subscription.';
+        if (out && out.ok && (out.portal === true || (out.signInRequired === true && !out.url))) {
+          msg.textContent = 'Sign in to Bitcoin Quest to continue with this email.';
           msg.className = 'msg ok';
           btn.disabled = false;
           resetTurnstile();
