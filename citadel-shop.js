@@ -79,6 +79,28 @@
     var access = null;
     var premiumForParts = null;
     var emailVerifiedSrv = null;
+    var _lastUid = null;
+    var _statusUid = null;
+    var _lastStatusUid = null;
+    var _probing = null;
+    var _probingUid = null;
+    var _busy = false;
+    function uidOf(u) { return (u && typeof u.uid === 'string') ? u.uid : ''; }
+    function resetUserState(uid) {
+        access = null;
+        premiumForParts = null;
+        emailVerifiedSrv = null;
+        flags = { referralWeekPremiumBuy: false };
+        _lastStatus = null;
+        _lastStatusUid = null;
+        _lastUid = uid;
+    }
+    function syncUid() {
+        var cur = uidOf(user());
+        if (_lastUid !== null && _lastUid !== cur) resetUserState(cur);
+        else if (_lastUid === null) _lastUid = cur;
+        return cur;
+    }
     // Premium launch signal from getCitadelShopStatus (premium_config/settings
     // .checkoutEnabled). Missing or not true: Premium is not available, so no
     // Get Premium button, Premium copy or prices are shown.
@@ -540,6 +562,7 @@
     function reqId() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 10); }
 
     function applyStatus(d) {
+        var cur = syncUid();
         var u = user();
         if (!d) return;
         // Shop state applies to signed-out visitors too. Only change what the
@@ -549,6 +572,7 @@
         if (typeof d.buildOpen === 'boolean') buildOpen = d.buildOpen === true;
         if (typeof d.premiumAvailable === 'boolean') premiumAvailable = d.premiumAvailable === true;
         if (!u) return;
+        if (d.signedOut === true && cur) return;
         u.citadel = u.citadel || {};
         if (d.stages) u.citadel.stages = d.stages;
         if (d.ownedStages) u.citadel.ownedStages = d.ownedStages;
@@ -581,19 +605,24 @@
     function live() { return _root && _root.isConnected !== false; }
     function draw() {
         if (!live()) return;
+        syncUid();
         _root.innerHTML = renderHtml(computeView(user() || {}, { signedIn: !!user() }));
     }
 
     function runAction(name, payload, btn) {
+        if (_busy) return;
         var fn = callable(name);
         if (!fn) { toast('Shop unavailable, no connection'); return; }
+        _busy = true;
         if (btn) btn.disabled = true;
         fn(payload).then(function (r) {
+            _busy = false;
             var d = r && r.data;
             if (d && d.success) { applyStatus(d); if (typeof updateRankUI === 'function') updateRankUI(); }
             else toast((d && d.message) || 'Something went wrong');
             draw();
         }).catch(function (err) {
+            _busy = false;
             toast((err && err.message) ? err.message : 'Something went wrong');
             if (btn) btn.disabled = false;
         });
@@ -689,8 +718,14 @@
             if (!fn || !_quiz) return;
             send.disabled = true;
             var name = d.partName || '';
-            fn({ quizId: d.quizId, answers: picks.slice() }).then(function (r) { quizResult(r && r.data, name); })
-                .catch(function (err) { quizResult({ success: false, message: err && err.message }, name); });
+            var overlay = _quiz.overlay;
+            fn({ quizId: d.quizId, answers: picks.slice() }).then(function (r) {
+                if (!_quiz || _quiz.overlay !== overlay) return;
+                quizResult(r && r.data, name);
+            }).catch(function (err) {
+                if (!_quiz || _quiz.overlay !== overlay) return;
+                quizResult({ success: false, message: err && err.message }, name);
+            });
         });
         b.appendChild(el('p', 'cs-q-msg', 'Answer ' + d.total + ' questions. ' + d.passMark + ' right earns ' + (d.partName || 'the part') + '.'));
         b.appendChild(form);
@@ -733,7 +768,10 @@
             if (!_quiz || _quiz.overlay !== overlay) return;
             if (d && d.success) { h.textContent = d.partName ? 'Lesson check: ' + d.partName : 'Lesson check'; quizForm(d); }
             else quizResult(d, '');
-        }).catch(function (err) { quizResult({ success: false, message: err && err.message }, ''); });
+        }).catch(function (err) {
+            if (!_quiz || _quiz.overlay !== overlay) return;
+            quizResult({ success: false, message: err && err.message }, '');
+        });
     }
 
     // Detail view: the large (512) picture loads only when a part is opened.
@@ -836,27 +874,55 @@
             return d;
         });
     }
-    function probe(attempt) {
-        attempt = attempt || 0;
+    function probeRun(attempt, pUid) {
         return probeOnce().then(function (d) {
-            applyStatus(d);
-            _lastStatus = d;
+            var cur = uidOf(user());
+            if (cur === pUid) {
+                applyStatus(d);
+                _lastStatus = d;
+                _lastStatusUid = d.signedOut === true ? '' : pUid;
+                _statusUid = pUid;
+            } else {
+                _lastStatus = null;
+                _lastStatusUid = null;
+                _statusUid = null;
+            }
             _status = { open: d.open === true, held: d.held === true, failed: false };
             return _status;
         }).catch(function () {
             if (attempt < PROBE_RETRY_MS.length) {
-                return wait(PROBE_RETRY_MS[attempt]).then(function () { return probe(attempt + 1); });
+                return wait(PROBE_RETRY_MS[attempt]).then(function () { return probeRun(attempt + 1, pUid); });
             }
             _status = { open: false, held: false, failed: true };
+            _statusUid = pUid;
             return _status;
         });
     }
-    // Clears a failed answer so the next probe asks the server again.
-    function resetProbe() { if (_status && _status.failed) _status = null; }
+    function probe(attempt) {
+        var cur = syncUid();
+        if (!attempt && _probing && _probingUid === cur) return _probing;
+        var p = probeRun(attempt || 0, cur);
+        if (!attempt) {
+            _probing = p;
+            _probingUid = cur;
+            p.then(function () { if (_probing === p) { _probing = null; _probingUid = null; } },
+                function () { if (_probing === p) { _probing = null; _probingUid = null; } });
+        }
+        return p;
+    }
+    // Clears a failed, closed/held, or stale-user answer so the next probe asks the server again.
+    function resetProbe(force) {
+        var cur = syncUid();
+        if (force === true || (_status && (_status.failed || !_status.open)) || (_status && _statusUid !== cur)) {
+            _status = null;
+            _statusUid = null;
+        }
+    }
     var _lastStatus = null;
 
     function render(body, opt) {
         if (!body) return;
+        var cur = syncUid();
         ensureStyle();
         var root = document.createElement('div');
         root.addEventListener('click', onClick);
@@ -871,13 +937,16 @@
         body.appendChild(root);
         _root = root;
         draw();
-        if (_lastStatus) {
+        if (_lastStatus && _lastStatusUid === cur && !(_lastStatus.signedOut === true && cur)) {
             var d = _lastStatus;
             _lastStatus = null;
+            _lastStatusUid = null;
             applyStatus(d);
             draw();
             return Promise.resolve();
         }
+        _lastStatus = null;
+        _lastStatusUid = null;
         return refresh();
     }
 
