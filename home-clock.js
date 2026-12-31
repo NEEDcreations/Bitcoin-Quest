@@ -94,7 +94,8 @@
         var age = Number(response.headers.get('Age') || 0);
         if (!isFinite(age) || age < 0) age = 0;
         var rtt = Math.max(0, received - sent);
-        return date + age * 1000 + rtt / 2;
+        // The header drops fractional seconds, so add half a second on average.
+        return date + 500 + age * 1000 + rtt / 2;
     }
 
     var api = { add: addEvent, EVENTS: EVENTS, upcoming: upcoming, remaining: remaining, serverSample: serverSample };
