@@ -337,8 +337,9 @@
                 else { window._pendingChatOpen = true; if (typeof window._loadDeferred === 'function') window._loadDeferred(); }
             }             else if (k === 'citadel' && window.openTodayQuest) window.openTodayQuest('citadel');
             else if (k === 'inventory') {
-                if (typeof window.openNookInventory === 'function') window.openNookInventory();
-                else { window._pendingInventoryOpen = true; if (typeof window._loadDeferred === 'function') window._loadDeferred(); }
+                // Nook/Inventory opens the Nook first; Inventory is its second tab.
+                if (window.openTodayQuest) window.openTodayQuest('nook', 'shop');
+                else if (typeof window.openNookInventory === 'function') window.openNookInventory();
             } else if (k === 'ai') {
                 if (typeof window.toggleAITools === 'function') window.toggleAITools();
                 else if (typeof window.showToast === 'function') window.showToast('AI Tools loading...');

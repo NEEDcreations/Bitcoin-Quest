@@ -142,7 +142,7 @@ test('bag buttons and the rail entry are wired, and the service worker is v2859'
     assert.ok(html.includes('min-width:44px; min-height:44px'));
     assert.ok(html.includes('gifting.js?v=20261218_v2868'));
     assert.ok(html.includes('desktop-rails.js?v=20261220_v2884'));
-    assert.ok(html.includes('today-card.js?v=20261210_v2848'));
+    assert.ok(html.includes('today-card.js?v=20261231_v2940'));
     assert.ok(html.includes('bundle.min.js?v=20261220_v2872'));
     const rails = read('desktop-rails.js');
     assert.ok(rails.includes("nav('inventory', '🎒', 'Inventory')"));
@@ -152,8 +152,8 @@ test('bag buttons and the rail entry are wired, and the service worker is v2859'
     const sw = read('sw.js');
     assert.ok(sw.includes("const CACHE_NAME = 'btc-archive-v2873'"));    assert.ok(read('bundle.min.js').includes('bqShortcutAction'));
     const card = read('today-card.js');
-    assert.ok(card.includes("tab === 'nook' && !sub"));
-    assert.ok(card.includes('window.openNookInventory()'));
+    assert.ok(card.includes("if (tab === 'nook' && !sub) sub = 'shop';"));
+    assert.ok(rails.includes("window.openTodayQuest('nook', 'shop')"));
 });
 
 Promise.all(queue).then(function() {
