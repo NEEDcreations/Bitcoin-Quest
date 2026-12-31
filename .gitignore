@@ -44,3 +44,15 @@ out/
 # Local dependency installs (real dirs or symlinks). Never commit.
 node_modules
 functions/node_modules
+
+# iOS Capacitor local installs and signing material. Never commit keys,
+# provisioning profiles, or a filled GoogleService-Info.plist.
+ios-app/node_modules/
+ios-app/ios/App/Pods/
+ios-app/ios/App/build/
+ios-app/DerivedData/
+*.p8
+*.p12
+*.mobileprovision
+*.cer
+AuthKey_*.p8

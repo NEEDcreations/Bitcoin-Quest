@@ -28,6 +28,8 @@ const TESTS = [
     { name: 'Nov 4 batch', file: 'test-nov4-batch.js' },
     { name: 'Chat easter eggs', file: 'test-chat-easter-eggs.js' },
     { name: 'HTML Integrity', file: 'test-html-integrity.js' },
+    { name: 'iOS app mode', file: 'test-ios-mode.js' },
+    { name: 'Android TWA mode', file: 'test-twa-mode.js' },
     { name: 'Ads gating and holdout', file: 'test-ads.js' },
     { name: 'Guest ads after 18+ confirmation', file: 'test-guest-ads-1230.js' },
     { name: 'Auth display snapshot', file: 'test-auth-display.js' },

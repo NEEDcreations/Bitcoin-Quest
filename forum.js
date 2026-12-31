@@ -209,6 +209,11 @@ var FORUM_ACTIONS = {
     'view-post': function(id) { forumCall('forumViewPost', id); },
     'vote-post': function(id) { forumCall('forumVotePost', id); },
     'delete-post': function(id) { forumCall('forumDeletePost', id); },
+    'report-post': function(id, el) {
+        var uid = el && el.getAttribute('data-author-id');
+        var name = (el && el.getAttribute('data-author')) || 'User';
+        if (uid && typeof reportUser === 'function') reportUser(uid, name);
+    },
     'submit-reply': function(id) { forumCall('forumSubmitReply', id); },
     'vote-reply': function(id) { forumCall('forumVoteReply', id); },
     'reply-to': function(id, el) { forumCall('forumReplyToReply', id, el.getAttribute('data-author') || 'Anon'); },
@@ -483,6 +488,7 @@ function forumRenderPosts(posts, container) {
                         '<span style="font-size:0.65rem;color:var(--text-faint);">' + timeAgo(p.createdAt) + '</span>' +
                         '<span style="font-size:0.7rem;color:var(--text-faint);">💬 ' + forumCount(p.replyCount) + '</span>' +
                         (catLabel ? '<span style="font-size:0.6rem;padding:2px 6px;background:var(--bg-side);border:1px solid var(--border);border-radius:8px;color:var(--text-faint);white-space:nowrap;">' + catLabel + '</span>' : '') +
+                        (!isOwn && p.authorId ? '<button data-forum-action="report-post" data-id="' + fEsc(p.id) + '" data-author-id="' + fEsc(p.authorId) + '" data-author="' + fEsc(p.authorName || 'User') + '" style="background:none;border:none;color:var(--text-faint);font-size:0.7rem;cursor:pointer;padding:4px;touch-action:manipulation;" title="Report post">🚩 Report</button>' : '') +
                         (canDelete ? '<button data-forum-action="delete-post" data-id="' + fEsc(p.id) + '" style="background:none;border:none;color:var(--text-faint);font-size:0.7rem;cursor:pointer;padding:4px;touch-action:manipulation;opacity:0.5;" title="Delete post">🗑️</button>' : '') +
                     '</div>' +
                 '</div>' +
@@ -617,6 +623,7 @@ window.forumViewPost = async function(postId, fromPopState) {
         html += '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">' +
             '<button data-forum-action="vote-post" data-id="' + fEsc(p.id) + '" style="display:flex;align-items:center;gap:4px;background:' + (hasVoted ? 'var(--accent-bg)' : 'none') + ';border:1px solid ' + (hasVoted ? 'var(--accent)' : 'var(--border)') + ';border-radius:16px;padding:6px 12px;cursor:pointer;color:' + (hasVoted ? 'var(--accent)' : 'var(--text-muted)') + ';font-size:0.8rem;font-weight:600;font-family:inherit;touch-action:manipulation;">👍 ' + forumCount(p.upvotes) + '</button>' +
             '<span style="color:var(--text-faint);font-size:0.8rem;">💬 ' + forumCount(p.replyCount) + ' replies</span>' +
+            (!((auth && auth.currentUser && p.authorId === auth.currentUser.uid)) && p.authorId ? '<button data-forum-action="report-post" data-id="' + fEsc(p.id) + '" data-author-id="' + fEsc(p.authorId) + '" data-author="' + fEsc(p.authorName || 'User') + '" style="background:none;border:1px solid var(--border);border-radius:16px;padding:4px 10px;color:var(--text-muted);font-size:0.75rem;cursor:pointer;font-family:inherit;touch-action:manipulation;">🚩 Report</button>' : '') +
             (canDeletePost ? '<button data-forum-action="delete-post" data-id="' + fEsc(p.id) + '" style="background:none;border:1px solid var(--border);border-radius:16px;padding:4px 10px;color:#ef4444;font-size:0.75rem;cursor:pointer;font-family:inherit;touch-action:manipulation;">🗑️ Delete</button>' : '') +
         '</div>';
         html += '</div>';
@@ -734,6 +741,7 @@ async function forumLoadReplies(postId) {
                 '<div style="display:flex;gap:8px;align-items:center;">' +
                     '<button data-forum-action="vote-reply" data-id="' + fEsc(r.id) + '" style="display:flex;align-items:center;gap:4px;background:' + (hasVotedR ? 'var(--accent-bg)' : 'none') + ';border:1px solid ' + (hasVotedR ? 'var(--accent)' : 'var(--border)') + ';border-radius:12px;padding:3px 10px;cursor:pointer;color:' + (hasVotedR ? 'var(--accent)' : 'var(--text-faint)') + ';font-size:0.75rem;font-family:inherit;touch-action:manipulation;">\uD83D\uDC4D ' + (r.upvotes || 0) + '</button>' +
                     (canReply ? '<button data-forum-action="reply-to" data-id="' + fEsc(r.id) + '" data-author="' + fEsc(r.authorName || 'Anon') + '" style="display:flex;align-items:center;gap:4px;background:none;border:1px solid var(--border);border-radius:12px;padding:3px 10px;cursor:pointer;color:var(--text-faint);font-size:0.75rem;font-family:inherit;touch-action:manipulation;">\u21A9 Reply</button>' : '') +
+                    (!(auth && auth.currentUser && r.authorId === auth.currentUser.uid) && r.authorId ? '<button data-forum-action="report-post" data-id="' + fEsc(r.id) + '" data-author-id="' + fEsc(r.authorId) + '" data-author="' + fEsc(r.authorName || 'User') + '" style="background:none;border:none;color:var(--text-faint);font-size:0.7rem;cursor:pointer;padding:2px;touch-action:manipulation;" title="Report reply">🚩 Report</button>' : '') +
                     (canDeleteReply && forumIdOk(r.postId) ? '<button data-forum-action="delete-reply" data-id="' + fEsc(r.id) + '" data-parent="' + fEsc(r.postId) + '" style="background:none;border:none;color:var(--text-faint);font-size:0.7rem;cursor:pointer;padding:2px;touch-action:manipulation;opacity:0.5;" title="Delete reply">\uD83D\uDDD1\uFE0F</button>' : '') +
                 '</div>' +
             '</div>';

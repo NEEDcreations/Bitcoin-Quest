@@ -2132,6 +2132,7 @@ window.showReauthStep = function(user, purpose) {
         if (ids.indexOf('twitter.com') !== -1) buttons += '<button type="button" id="reauthX" style="width:100%;margin-bottom:8px;padding:12px;border-radius:10px;border:1px solid var(--border);background:var(--card-bg);color:var(--text);font-weight:700;cursor:pointer;font-family:inherit;">Continue with X</button>';
         if (ids.indexOf('github.com') !== -1) buttons += '<button type="button" id="reauthGitHub" style="width:100%;margin-bottom:8px;padding:12px;border-radius:10px;border:1px solid var(--border);background:var(--card-bg);color:var(--text);font-weight:700;cursor:pointer;font-family:inherit;">Continue with GitHub</button>';
         if (ids.indexOf('facebook.com') !== -1) buttons += '<button type="button" id="reauthFacebook" style="width:100%;margin-bottom:8px;padding:12px;border-radius:10px;border:1px solid var(--border);background:var(--card-bg);color:var(--text);font-weight:700;cursor:pointer;font-family:inherit;">Continue with Facebook</button>';
+        if (ids.indexOf('apple.com') !== -1) buttons += '<button type="button" id="reauthApple" style="width:100%;margin-bottom:8px;padding:12px;border-radius:10px;border:1px solid var(--border);background:var(--card-bg);color:var(--text);font-weight:700;cursor:pointer;font-family:inherit;">Continue with Apple</button>';
         if (ids.indexOf('password') !== -1) {
             buttons += '<label for="reauthPassword" style="display:block;font-size:0.75rem;color:var(--text-faint);margin:8px 0 6px;">Password</label>';
             buttons += '<input id="reauthPassword" type="password" autocomplete="current-password" style="width:100%;padding:12px;margin-bottom:8px;box-sizing:border-box;border-radius:10px;border:1px solid var(--border);background:var(--input-bg);color:var(--text);font-family:inherit;">';
@@ -2173,6 +2174,25 @@ window.showReauthStep = function(user, purpose) {
         if (ghBtn) ghBtn.onclick = function() { popup(new firebase.auth.GithubAuthProvider()); };
         var fbBtn = document.getElementById('reauthFacebook');
         if (fbBtn) fbBtn.onclick = function() { popup(new firebase.auth.FacebookAuthProvider()); };
+        var appleBtn = document.getElementById('reauthApple');
+        if (appleBtn) appleBtn.onclick = async function() {
+            try {
+                if (typeof window.bqIsIosApp === 'function' && window.bqIsIosApp() && typeof window.bqNativeAppleSignIn === 'function') {
+                    var native = await window.bqNativeAppleSignIn();
+                    var cred = new firebase.auth.OAuthProvider('apple.com').credential({
+                        idToken: native.identityToken,
+                        rawNonce: native.nonce
+                    });
+                    await user.reauthenticateWithCredential(cred);
+                    finish(true);
+                    return;
+                }
+                await popup(new firebase.auth.OAuthProvider('apple.com'));
+            } catch (err) {
+                if (typeof showToast === 'function') showToast('Sign in again, then try this.');
+                finish(false);
+            }
+        };
         var pwBtn = document.getElementById('reauthPasswordBtn');
         if (pwBtn) pwBtn.onclick = async function() {
             var password = (document.getElementById('reauthPassword').value || '');
@@ -2232,6 +2252,7 @@ function providerForId(pid) {
     if (pid === 'twitter.com') return new firebase.auth.TwitterAuthProvider();
     if (pid === 'github.com') return new firebase.auth.GithubAuthProvider();
     if (pid === 'facebook.com') return new firebase.auth.FacebookAuthProvider();
+    if (pid === 'apple.com') return new firebase.auth.OAuthProvider('apple.com');
     return null;
 }
 
@@ -3194,6 +3215,55 @@ function showPWAAuthFallback(providerName) {
 window.signInWithFacebook = async function() {
     window._captureSignupFormState();
     await signInWithProvider(new firebase.auth.FacebookAuthProvider());
+}
+
+// Sign in with Apple
+// Sign in with Apple (App Store guideline 4.8). Native iOS uses the
+// AuthenticationServices sheet, then Firebase Auth. Until the Apple
+// service ID and key are configured, the native call fails with a clear
+// message and does not change Google / Facebook / GitHub sign-in.
+window.signInWithApple = async function() {
+    window._captureSignupFormState();
+    if (typeof markRealSignInStarted === 'function') markRealSignInStarted({ kind: 'apple' });
+    var iosApp = typeof window.bqIsIosApp === 'function' && window.bqIsIosApp();
+    if (iosApp && typeof window.bqNativeAppleSignIn === 'function') {
+        try {
+            var native = await window.bqNativeAppleSignIn();
+            if (!native || !native.identityToken) throw new Error('Apple did not return a sign-in token.');
+            var credential = new firebase.auth.OAuthProvider('apple.com').credential({
+                idToken: native.identityToken,
+                rawNonce: native.nonce
+            });
+            var guest = auth.currentUser;
+            var signed;
+            if (guest && guest.isAnonymous && typeof guest.linkWithCredential === 'function') {
+                try {
+                    signed = await guest.linkWithCredential(credential);
+                    await _handleSignInResultGlobal(signed.user, null, null);
+                    return signed.user;
+                } catch (linkErr) {
+                    if ((linkErr.code === 'auth/credential-already-in-use' || linkErr.code === 'auth/email-already-in-use') && linkErr.credential) {
+                        signed = await auth.signInWithCredential(linkErr.credential);
+                        await _handleSignInResultGlobal(signed.user, guest.uid, null);
+                        return signed.user;
+                    }
+                    throw linkErr;
+                }
+            }
+            signed = await auth.signInWithCredential(credential);
+            await _handleSignInResultGlobal(signed.user, null, null);
+            return signed.user;
+        } catch (e) {
+            if (surfaceMfaRequired(e)) return;
+            var msg = (e && e.message) || 'Sign in with Apple is not configured yet.';
+            if (typeof showToast === 'function') showToast(msg);
+            return;
+        }
+    }
+    var provider = new firebase.auth.OAuthProvider('apple.com');
+    provider.addScope('email');
+    provider.addScope('name');
+    await signInWithProvider(provider);
 }
 
 // Nostr sign-in - full modal with extension/nsec/npub options

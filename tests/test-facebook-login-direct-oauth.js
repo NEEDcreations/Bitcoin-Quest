@@ -44,14 +44,14 @@ test('ranking.js does not load the Facebook JS SDK', function () {
 });
 
 test('ranking.js has no hardcoded SRI pin for the Facebook SDK', function () {
-    const fb = slice(ranking, '// Facebook Sign-In', '// Nostr sign-in');
+    const fb = slice(ranking, '// Facebook Sign-In', '// Sign in with Apple');
     assert.ok(!/integrity\s*=/.test(fb), 'no integrity pin in the Facebook sign-in block');
     assert.ok(!fb.includes('sha384-'), 'no sha384 pin in the Facebook sign-in block');
     assert.ok(!ranking.includes('sha384-3oqMa0wr/MCmsCFJBDgYA0AEWQ6whqOB0l3fAGZ8mfLLQDhXBWsV2YLdRxAFYqN'), 'stale FB SDK hash removed');
 });
 
 test('signInWithFacebook delegates directly to signInWithProvider(new firebase.auth.FacebookAuthProvider())', function () {
-    const fn = slice(ranking, 'window.signInWithFacebook = async function()', '// Nostr sign-in');
+    const fn = slice(ranking, 'window.signInWithFacebook = async function()', '// Sign in with Apple');
     assert.ok(fn.includes('await signInWithProvider(new firebase.auth.FacebookAuthProvider());'));
     const body = fn.slice(fn.indexOf('{'));
     const calls = body.match(/[\w.]+\(/g) || [];
@@ -72,7 +72,7 @@ test('re-auth and account-link paths for facebook.com still use FacebookAuthProv
 
 // ── Behavioral checks (run the real functions in a vm) ──────────────────
 const helpers = slice(ranking, 'async function linkOrSignInPopup(provider)', '// Returning user: send magic link');
-const fbFn = slice(ranking, 'window.signInWithFacebook = async function()', '// Nostr sign-in');
+const fbFn = slice(ranking, 'window.signInWithFacebook = async function()', '// Sign in with Apple');
 
 function makeCtx(opts) {
     opts = opts || {};
