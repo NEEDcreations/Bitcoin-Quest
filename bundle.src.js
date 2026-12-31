@@ -17992,6 +17992,7 @@ function showDMWindow(convoId, otherUid, otherName, myUid, myName) {
     // Remove existing
     var old = document.getElementById('dmWindow');
     if (old) old.remove();
+    window._dmListenSeq = (window._dmListenSeq || 0) + 1;
     if (window._dmUnsubscribe) { window._dmUnsubscribe(); window._dmUnsubscribe = null; }
     if (!dmIdOk(String(otherUid || '')) || !dmConvoIdOk(String(convoId || ''))) return;
     otherName = String(otherName || 'User');
@@ -18087,6 +18088,7 @@ function showDMWindow(convoId, otherUid, otherName, myUid, myName) {
 }
 
 window.closeDM = function() {
+    window._dmListenSeq = (window._dmListenSeq || 0) + 1;
     if (window._dmUnsubscribe) { window._dmUnsubscribe(); window._dmUnsubscribe = null; }
     var w = document.getElementById('dmWindow');
     if (w) w.remove();
@@ -18103,12 +18105,21 @@ function loadDMMessages(convoId, myUid, otherUid, otherName) {
 
     container.innerHTML = '<div style="text-align:center;color:var(--text-faint);font-size:0.8rem;padding:20px;">Loading messages...</div>';
 
+    // Unsubscribe any prior listener before attaching a fresh one
+    if (window._dmUnsubscribe) {
+        try { window._dmUnsubscribe(); } catch (e) {}
+        window._dmUnsubscribe = null;
+    }
+    var listenSeq = (window._dmListenSeq = (window._dmListenSeq || 0) + 1);
+    var listenFailed = false;
+
     // Real-time listener on messages
-    window._dmUnsubscribe = db.collection('dm_conversations').doc(convoId)
+    var unsub = db.collection('dm_conversations').doc(convoId)
         .collection('messages')
         .orderBy('createdAt', 'asc')
         .limit(MSG_CONFIG.maxConvoHistory)
         .onSnapshot(function(snap) {
+            if (window._dmListenSeq !== listenSeq) return;
             container.innerHTML = '';
 
             if (snap.empty) {
@@ -18167,11 +18178,19 @@ function loadDMMessages(convoId, myUid, otherUid, otherName) {
             // Mark messages as read
             markDMRead(convoId, myUid);
         }, function(err) {
-            container.innerHTML = '<div style="text-align:center;padding:40px 20px;">' +
-                '<div style="font-size:2rem;margin-bottom:8px;">💬</div>' +
-                '<div style="color:var(--text-muted);font-size:0.85rem;">Start a conversation!</div>' +
-                '<div style="color:var(--text-faint);font-size:0.75rem;margin-top:4px;">Send your first message below.</div></div>';
+            if (window._dmListenSeq !== listenSeq) return;
+            listenFailed = true;
+            window._dmUnsubscribe = null;
+            if (!container.querySelector('[data-optimistic]')) {
+                container.innerHTML = '<div style="text-align:center;padding:40px 20px;">' +
+                    '<div style="font-size:2rem;margin-bottom:8px;">💬</div>' +
+                    '<div style="color:var(--text-muted);font-size:0.85rem;">Start a conversation!</div>' +
+                    '<div style="color:var(--text-faint);font-size:0.75rem;margin-top:4px;">Send your first message below.</div></div>';
+            }
         });
+    if (!listenFailed && window._dmListenSeq === listenSeq) {
+        window._dmUnsubscribe = unsub;
+    }
 }
 
 // Send a DM
@@ -18292,8 +18311,10 @@ window.handleDMImage = function(input, convoId, recipientUid, recipientName) {
                 sendNotification(recipientUid, 'dm', '📷 Image from @' + myName, 'dm', convoId);
             }
 
+            var convoCreated = false;
             return convoRef.update(convoUpdateData).catch(function(err) {
-                if (err.code === 'not-found' || err.message.indexOf('NOT_FOUND') !== -1) {
+                if (err.code === 'not-found' || err.code === 'permission-denied' || err.message.indexOf('NOT_FOUND') !== -1 || err.message.indexOf('PERMISSION_DENIED') !== -1) {
+                    convoCreated = true;
                     var createData = {
                         participants: [uid, recipientUid],
                         lastMessage: '📷 Image',
@@ -18313,7 +18334,7 @@ window.handleDMImage = function(input, convoId, recipientUid, recipientName) {
                 if (typeof showToast === 'function') showToast('📷 Image sent!');
                 // Same guard as text sends: if the live listener is active it picks up
                 // the new image; re-subscribing would wipe the thread to "Loading messages...".
-                if (container && document.getElementById('dmMessages') && !window._dmUnsubscribe) {
+                if (container && document.getElementById('dmMessages') && (!window._dmUnsubscribe || convoCreated)) {
                     loadDMMessages(convoId, uid, recipientUid, recipientName);
                 }
             });
@@ -18462,8 +18483,10 @@ window.sendDMGif = function(gifUrl) {
         sendNotification(recipientUid, 'dm', 'GIF from @' + myName, 'dm', convoId);
     }
 
+    var convoCreated = false;
     convoRef.update(convoUpdateData).catch(function(err) {
-        if (err.code === 'not-found' || err.message.indexOf('NOT_FOUND') !== -1) {
+        if (err.code === 'not-found' || err.code === 'permission-denied' || err.message.indexOf('NOT_FOUND') !== -1 || err.message.indexOf('PERMISSION_DENIED') !== -1) {
+            convoCreated = true;
             var createData = {
                 participants: [uid, recipientUid],
                 lastMessage: 'GIF',
@@ -18481,7 +18504,7 @@ window.sendDMGif = function(gifUrl) {
         return convoRef.collection('messages').add(msgData);
     }).then(function() {
         // Same guard as text sends (see image send).
-        if (container && document.getElementById('dmMessages') && !window._dmUnsubscribe) {
+        if (container && document.getElementById('dmMessages') && (!window._dmUnsubscribe || convoCreated)) {
             loadDMMessages(convoId, uid, recipientUid, recipientName);
         }
     }).catch(function(e) {
@@ -18615,20 +18638,21 @@ window.sendDM = function(convoId, recipientUid, recipientName) {
 
     // Update conversation metadata + add message
     // Try update first (existing convo), fall back to create (new convo)
+    var convoCreated = false;
     convoRef.update(convoUpdateData).catch(function(updateErr) {
         // Document doesn't exist yet or permission denied (user not in participants yet) — create/overwrite with full participant data
         if (updateErr.code === 'not-found' || updateErr.code === 'permission-denied' || updateErr.message.indexOf('NOT_FOUND') !== -1 || updateErr.message.indexOf('No document to update') !== -1 || updateErr.message.indexOf('PERMISSION_DENIED') !== -1) {
+            convoCreated = true;
             return convoRef.set(convoCreateData, { merge: true });
         }
         throw updateErr;
     }).then(function() {
         return convoRef.collection('messages').add(msgData);
     }).then(function() {
-        // Only re-subscribe if the listener isn't already active (e.g. new conversation
-        // where the initial onSnapshot errored on permissions before the doc existed).
-        // For existing conversations the live onSnapshot picks up the new message automatically.
-        // Re-subscribing on every send wipes the container and misses messages beyond the limit.
-        if (container && document.getElementById('dmMessages') && !window._dmUnsubscribe) {
+        // Re-subscribe when the listener isn't active or when this send created the convo
+        // (the initial onSnapshot attached before the convo existed errors on permissions).
+        // For existing conversations the live onSnapshot picks up new messages automatically.
+        if (container && document.getElementById('dmMessages') && (!window._dmUnsubscribe || convoCreated)) {
             loadDMMessages(convoId, myUid, recipientUid, recipientName);
         }
         var _dmc = parseInt(localStorage.getItem('btc_dms_sent') || '0'); localStorage.setItem('btc_dms_sent', String(_dmc + 1));

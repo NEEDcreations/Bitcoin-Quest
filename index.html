@@ -1079,13 +1079,19 @@
             visibility: hidden;
             pointer-events: none;
         }
-        /* Phones: the floating Quest pill must not cover an open buddy DM. */
+        /* Phones: the floating Quest pill must not cover an open buddy DM,
+           and every DM panel/composer must fit narrow viewports without horizontal shift. */
         @media (max-width: 900px) {
             body:has(#dmWindow .buddy-dm-banner) #nachoQuestPill {
                 visibility: hidden !important;
                 pointer-events: none !important;
             }
-            #dmWindow > div:has(> .buddy-dm-banner) > div:has(> #dmInput) {
+            #dmWindow > div {
+                box-sizing: border-box;
+                max-width: 100%;
+                overflow-x: clip !important;
+            }
+            #dmWindow > div > div:has(> #dmInput) {
                 box-sizing: border-box;
                 width: 100%;
                 min-width: 0;
@@ -1093,7 +1099,7 @@
                 padding-right: 12px !important;
                 gap: 6px !important;
             }
-            #dmWindow > div:has(> .buddy-dm-banner) #dmInput {
+            #dmWindow #dmInput {
                 box-sizing: border-box;
                 flex: 1 1 0% !important;
                 width: 0;
