@@ -9,7 +9,7 @@
 // The email has a short snippet (about 80 chars), masked ids only (no full
 // uids, no emails) and a link to the admin queue.
 //
-// SMTP auth comes from Secret Manager (REPORT_MAIL_USER / REPORT_MAIL_PASS),
+// SMTP auth comes from the shared mail module (Secret Manager: MAIL_SMTP_PASSWORD),
 // the same pattern as the open report-mail PR. Tests pass a stub sender.
 //
 // No spam: each report doc gets one report_alert_state/{reportId} marker,

@@ -66,17 +66,10 @@ function buildAlertEmail(r) {
     };
 }
 
-// Default sender: the mail config the forum notification already uses.
+// Default sender: the shared mail module.
 async function defaultSendMail(msg) {
-    let cfg = null;
-    try { cfg = require('firebase-functions').config().mail || null; } catch (e) { cfg = null; }
-    if (!cfg || !cfg.user || !cfg.pass) return { sent: false, reason: 'no_mail_config' };
-    const nodemailer = require('nodemailer');
-    const transporter = nodemailer.createTransport({ service: 'gmail', auth: { user: cfg.user, pass: cfg.pass } });
-    await transporter.sendMail({
-        from: '"Bitcoin Quest" <' + cfg.user + '>',
-        to: msg.to, subject: msg.subject, text: msg.text, html: msg.html,
-    });
+    const result = await require('./mail').sendMail(msg);
+    if (result && result.skipped) return { sent: false, reason: 'no_mail_config' };
     return { sent: true };
 }
 

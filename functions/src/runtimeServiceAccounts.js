@@ -41,6 +41,10 @@
 // back to the default account).
 
 const RUNTIME_SERVICE_ACCOUNTS = Object.freeze({
+    onForumPost: { id: 'fn-on-forum-post', extra: ['authViewer'] },
+    onReportAlert: { id: 'fn-on-report-alert', extra: [] },
+    flushReportDigest: { id: 'fn-flush-report-digest', extra: [] },
+    searchGifs: { id: 'fn-search-gifs', extra: [] },
     adminBanUser: { id: 'fn-admin-ban-user', extra: [] },
     adminLookupUser: { id: 'fn-admin-lookup-user', extra: [] },
     adminQueryUsers: { id: 'fn-admin-query-users', extra: [] },

@@ -896,9 +896,12 @@ function bech32Encode(url) {
 // =============================================
 // Forum Post Notification - email admin on new post
 // =============================================
+const sharedMail = require('./src/mail');
 exports.onForumPost = onDocumentCreated({
     document: 'forum_posts/{postId}',
     retry: true,
+    secrets: sharedMail.secrets,
+    serviceAccount: runtimeSa('onForumPost'),
 }, async (event) => {
     // Defer the forum-post ticket (and the admin notice) while offline.
     if (await killSwitchIsOn()) throw new Error('kill switch on: defer forum post ticket');
@@ -949,33 +952,22 @@ exports.onForumPost = onDocumentCreated({
                 return null;
             }
 
-            // Send email via nodemailer
-            const nodemailer = require('nodemailer');
-            const transporter = nodemailer.createTransport({
-                service: 'gmail',
-                auth: {
-                    user: functions.config().mail ? functions.config().mail.user : '',
-                    pass: functions.config().mail ? functions.config().mail.pass : ''
-                }
+            // Send email through the shared mail module.
+            const mailTitle = notice.seed ? 'New forum post' : (notice.title || 'Untitled');
+            const mailResult = await sharedMail.sendMail({
+                to: 'info.603btc@gmail.com',
+                subject: '🗣️ New Forum Post: ' + mailTitle,
+                html: '<div style="font-family:sans-serif;max-width:600px;margin:0 auto;padding:20px;">' +
+                    '<h2 style="color:#f7931a;">🗣️ New Forum Post</h2>' +
+                    '<div style="background:#1a1a2e;border:1px solid #333;border-radius:12px;padding:16px;margin-bottom:16px;">' +
+                        (notice.seed ? '' : '<h3 style="color:#fff;margin:0 0 8px;">' + _escHtml(mailTitle) + '</h3>') +
+                        '<div style="color:#aaa;font-size:0.9rem;">By: ' + _escHtml(post.authorName || 'Unknown') + ' · Category: ' + _escHtml(post.category || 'general') + '</div>' +
+                        (notice.emailBody ? '<p style="color:#ccc;margin-top:12px;">' + _escHtml(notice.emailBody) + (String(post.body || '').length > 300 ? '...' : '') + '</p>' : '') +
+                    '</div>' +
+                    '<a href="https://bitcoineducation.quest/#forum" style="display:inline-block;padding:10px 24px;background:#f7931a;color:#fff;text-decoration:none;border-radius:8px;font-weight:bold;">View Forum →</a>' +
+                '</div>'
             });
-
-            if (functions.config().mail && functions.config().mail.user) {
-                const mailTitle = notice.seed ? 'New forum post' : (notice.title || 'Untitled');
-                await transporter.sendMail({
-                    from: '"Bitcoin Education Archive" <' + functions.config().mail.user + '>',
-                    to: 'info.603btc@gmail.com',
-                    subject: '🗣️ New Forum Post: ' + mailTitle,
-                    html: '<div style="font-family:sans-serif;max-width:600px;margin:0 auto;padding:20px;">' +
-                        '<h2 style="color:#f7931a;">🗣️ New Forum Post</h2>' +
-                        '<div style="background:#1a1a2e;border:1px solid #333;border-radius:12px;padding:16px;margin-bottom:16px;">' +
-                            (notice.seed ? '' : '<h3 style="color:#fff;margin:0 0 8px;">' + _escHtml(mailTitle) + '</h3>') +
-                            '<div style="color:#aaa;font-size:0.9rem;">By: ' + _escHtml(post.authorName || 'Unknown') + ' · Category: ' + _escHtml(post.category || 'general') + '</div>' +
-                            (notice.emailBody ? '<p style="color:#ccc;margin-top:12px;">' + _escHtml(notice.emailBody) + (String(post.body || '').length > 300 ? '...' : '') + '</p>' : '') +
-                        '</div>' +
-                        '<a href="https://bitcoineducation.quest/#forum" style="display:inline-block;padding:10px 24px;background:#f7931a;color:#fff;text-decoration:none;border-radius:8px;font-weight:bold;">View Forum →</a>' +
-                    '</div>'
-                });
-            }
+            if (mailResult && mailResult.skipped) console.warn('[ForumNotif] Forum email was not sent');
         } catch(e) {
             console.error('Forum notification error:', e);
         }
@@ -9352,7 +9344,8 @@ exports.flushTelegramMirror = onSchedule({ schedule: '* * * * *', timeZone: 'UTC
 // ── GIF Search Proxy (Tenor v2) ───────────────────────────────────────────────
 // Proxies Tenor v2 requests server-side so the API key never leaks to the client
 // and no browser-side API activation is required.
-exports.searchGifs = functionsV1.https.onCall(async (data, context) => {
+const giphyApiKey = defineSecret('GIPHY_API_KEY');
+exports.searchGifs = functionsV1.runWith({ secrets: [giphyApiKey], serviceAccount: runtimeSa('searchGifs') }).https.onCall(async (data, context) => {
     // [SECURITY FIX] Require authenticated non-anonymous user — prevents Giphy quota drain
     // by unauthenticated callers (AppCheck alone doesn't guarantee a real signed-in user).
     if (!context.auth) throw new functionsV1.https.HttpsError('unauthenticated', 'Must be signed in');
@@ -9364,7 +9357,7 @@ exports.searchGifs = functionsV1.https.onCall(async (data, context) => {
     if (!query) return { results: [] };
 
     // Giphy API (replaces discontinued Tenor v1 / blocked Tenor v2 key)
-    const GIPHY_KEY = (functions.config().giphy && functions.config().giphy.api_key) || process.env.GIPHY_API_KEY || '';
+    const GIPHY_KEY = giphyApiKey.value() || '';
     const url = 'https://api.giphy.com/v1/gifs/search'
         + '?api_key=' + GIPHY_KEY
         + '&q=' + encodeURIComponent(query)
@@ -10970,29 +10963,24 @@ killSwitch.gateExports(exports, killSwitch.gatedNames(), {
 // One alert email to the support inbox for every new player report in the
 // shared reports collection (profiles, faction and guild chat messages,
 // guild name/symbol/description, private PvP rooms). SMTP auth comes from
-// Secret Manager (REPORT_MAIL_USER, REPORT_MAIL_PASS).
-const reportMailUser = defineSecret('REPORT_MAIL_USER');
-const reportMailPass = defineSecret('REPORT_MAIL_PASS');
+// SMTP auth comes from the shared mail module and Secret Manager (MAIL_SMTP_PASSWORD).
 const reportAlerts = require('./src/reportAlerts').createReportAlerts({
     db: db,
     sendMail: async function (msg) {
-        const user = String(reportMailUser.value() || '').trim();
-        const pass = reportMailPass.value();
-        if (!/^[^\s<>"]+@[^\s<>"]+$/.test(user) || !pass) throw new Error('report mail is not configured');
-        const nodemailer = require('nodemailer');
-        const transporter = nodemailer.createTransport({ service: 'gmail', auth: { user: user, pass: pass } });
-        await transporter.sendMail({ from: '"Bitcoin Quest" <' + user + '>', to: msg.to, subject: msg.subject, text: msg.text, html: msg.html });
+        const result = await sharedMail.sendMail(msg);
+        if (result && result.skipped) throw new Error('report mail is not configured');
+        return result;
     },
 });
 exports.onReportAlert = onDocumentCreated({
-    document: 'reports/{reportId}', secrets: [reportMailUser, reportMailPass], maxInstances: 10, retry: true,
+    document: 'reports/{reportId}', secrets: sharedMail.secrets, serviceAccount: runtimeSa('onReportAlert'), maxInstances: 10, retry: true,
 }, function (event) {
     return reportAlerts.onReportCreated(event);
 });
 
 // Send a finished hour's held report digest even if no later report arrives.
 exports.flushReportDigest = onSchedule({
-    schedule: '0 * * * *', timeZone: 'UTC', secrets: [reportMailUser, reportMailPass], maxInstances: 1, retryCount: 0,
+    schedule: '0 * * * *', timeZone: 'UTC', secrets: sharedMail.secrets, serviceAccount: runtimeSa('flushReportDigest'), maxInstances: 1, retryCount: 0,
 }, async function () {
     try {
         return await reportAlerts.flushDigest();

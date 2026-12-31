@@ -303,7 +303,7 @@ const TYPES = {
         assert.ok(start !== -1);
         const block = idx.slice(start, idx.indexOf('\n});', start));
         assert.ok(block.includes("schedule: '0 * * * *'"));
-        assert.ok(block.includes('secrets: [reportMailUser, reportMailPass]'));
+        assert.ok(block.includes("secrets: sharedMail.secrets, serviceAccount: runtimeSa('flushReportDigest')"));
         assert.ok(block.includes('retryCount: 0'));
         assert.ok(block.includes('reportAlerts.flushDigest()'));
         assert.ok(!block.includes('onCall'));

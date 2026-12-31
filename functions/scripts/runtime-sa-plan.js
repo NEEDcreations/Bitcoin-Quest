@@ -58,6 +58,7 @@ const OPTIONAL_EXPORTS = Object.freeze(['premiumBtcpayWebhook', 'checkPremiumBit
 // Lowest risk first. Wallet-paying functions go last.
 const BATCHES = [
     { name: 'canary: admin read-only HTTP (gen1)', fns: ['dailyActiveUsers', 'adminLookupUser', 'adminQueryUsers', 'watchlistCheck', 'auditWithdrawals'] },
+    { name: 'forum mail and GIF search', fns: ['onForumPost', 'searchGifs', 'onReportAlert', 'flushReportDigest'] },
     { name: 'admin tools + Telegram webhook (gen1)', fns: ['adminBanUser', 'adminUnbanUser', 'investigateUsers', 'backfillJoinDates', 'refreshBadgeDistributionHttp', 'setTelegramWebhook', 'handleTelegramWebhook'] },
     { name: 'Telegram mirrors (gen2 Firestore triggers + schedule)', fns: ['onGlobalChatTelegram', 'onGlobalChatTelegramUpdated', 'onGlobalChatTelegramDeleted', 'onAnnouncementsTelegram', 'onAnnouncementsTelegramUpdated', 'onAnnouncementsTelegramDeleted', 'onForumShoutoutUpdated', 'onForumShoutoutDeleted', 'onMarketplaceShoutoutUpdated', 'onMarketplaceShoutoutDeleted', 'flushTelegramMirror'] },
     { name: 'admin kill switch (gen1 callable + auto-return tick)', fns: ['adminSetKillSwitch', 'killSwitchAutoReturnTick'] },
