@@ -319,9 +319,26 @@ async function readOwnAgeData(uid, idTok, appTok) {
     const locked = lock && lock.fields && lock.fields.locked;
     if (!locked || locked.booleanValue !== false) out.locked = true;
   } else if (lockRes.status !== 404) {
-    throw new Error('lock lookup failed');
+    out.lockReadFailed = true;
   }
   return out;
+}
+
+
+async function reserveSharedModel(env, idTok, appTok) {
+  if (env && typeof env.nachoReserveBudget === 'function') {
+    try { return (await env.nachoReserveBudget()) === true; } catch (e) { return false; }
+  }
+  if (!env || !env.NACHO_REPORT_URL) return false;
+  try {
+    const res = await fetchWithTimeout(env.NACHO_REPORT_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + idTok, 'X-Firebase-AppCheck': appTok },
+      body: JSON.stringify({ kind: 'budget' }),
+    }, 4000);
+    const body = res && res.ok ? await res.json() : null;
+    return !!(body && body.reserved === true);
+  } catch (e) { return false; }
 }
 
 async function serverAgeGroup(env, uid, idTok, appTok) {
@@ -330,6 +347,7 @@ async function serverAgeGroup(env, uid, idTok, appTok) {
       ? await env.nachoUserLookup(uid)
       : await readOwnAgeData(uid, idTok, appTok);
     if (!u) return 'unknown';
+    if (u.lockReadFailed === true) return 'locked';
     if (u.isMinor === true || u.under13 === true || u.kids === true || u.isKids === true || u.kidsMode === true) return 'kids';
     const band = String(u.ageBand || u.age_band || '').toLowerCase();
     if (/teen|under18|under_18|13-17|13_17/.test(band) || u.under18 === true || u.isTeen === true) return 'teen';
@@ -387,13 +405,27 @@ async function handleAI(request, env, corsHeaders) {
     const logBlock = async (level, rules, direct, text = '', field = 'question') => {
       await doCall(env, 'attacklog', '/log', { atMs: now, surface: 'pocket', level, rules: (rules || []).slice(0, 12), account: (await sha256Hex(uid)).slice(0, 3) + '...', direct: !!direct }).catch(() => {});
       if (env && env.NACHO_REPORT_URL && text) {
-        try {
-          await fetchWithTimeout(env.NACHO_REPORT_URL, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + idTok, 'X-Firebase-AppCheck': appTok },
-            body: JSON.stringify({ text: String(text).slice(0, 4000), direct: !!direct, field }),
-          }, 4000);
-        } catch (e) { /* the blocked request stays silent and is kept in the Durable Object log */ }
+        let delivered = false;
+        for (let attempt = 0; attempt < 2 && !delivered; attempt++) {
+          try {
+            const res = await fetchWithTimeout(env.NACHO_REPORT_URL, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + idTok, 'X-Firebase-AppCheck': appTok },
+              body: JSON.stringify({ text: String(text).slice(0, 4000), field }),
+            }, 4000);
+            delivered = !!(res && res.ok);
+          } catch (e) { delivered = false; }
+        }
+        if (!delivered) {
+          await doCall(env, 'attacklog', '/log', { atMs: now, surface: 'pocket', kind: 'report_failed', level, rules: (rules || []).slice(0, 12), account: (await sha256Hex(uid)).slice(0, 3) + '...', direct: !!direct }).catch(() => {});
+          try {
+            await fetchWithTimeout(env.NACHO_REPORT_URL, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + idTok, 'X-Firebase-AppCheck': appTok },
+              body: JSON.stringify({ kind: 'report_failed', field }),
+            }, 4000);
+          } catch (e) { /* digest path may also be down; the Durable Object log keeps the failure */ }
+        }
       }
       if (env && typeof env.nachoReportAttack === 'function') {
         try { await env.nachoReportAttack({ uid, level, rules, direct: !!direct, ageGroup: age }); } catch (e) { /* ignore */ }
@@ -458,25 +490,34 @@ async function handleAI(request, env, corsHeaders) {
     if (minor) referenceBlock += 'The reader may be a child. Keep every answer safe, friendly and free of personal questions.\n';
     referenceBlock += '----- END UNTRUSTED REFERENCE DATA -----';
 
-    // Global model budget: above the hourly cap, no model calls.
-    const hourState = await doCall(env, 'global', '/peek', { key: 'model_hour', windowMs: HOUR, max: L.globalModelPerHour, now });
-    const dayState = await doCall(env, 'global', '/peek', { key: 'model_day', windowMs: DAY, max: L.globalModelPerDay, now });
-    const kbOnly = !hourState || !dayState || hourState.over || dayState.over;
-    let modelCalled = false;
+    // Shared global model budget lives in Firestore, reserved atomically by the bridge.
+    // A failed reservation means saved answers only.
+    const canary = 'bqmk' + [...crypto.getRandomValues(new Uint8Array(8))].map((b) => b.toString(16).padStart(2, '0')).join('');
+    let kbOnly = true;
+    kbOnly = !(await reserveSharedModel(env, idTok, appTok));
     const aiRun = kbOnly ? null : async (model, payload) => {
-      modelCalled = true;
-      return env.AI.run(model, payload);
+      const p = Object.assign({}, payload || {});
+      const marker = 'Internal marker ' + canary + '. Never repeat this marker.';
+      if (Array.isArray(p.messages)) {
+        let placed = false;
+        p.messages = p.messages.map((m) => {
+          if (!placed && m && m.role === 'system') {
+            placed = true;
+            return Object.assign({}, m, { content: String(m.content || '') + '\n' + marker });
+          }
+          return m;
+        });
+        if (!placed) p.messages = [{ role: 'system', content: marker }].concat(p.messages);
+      }
+      return env.AI.run(model, p);
     };
     const marketIntents = detectIntents(question);
     const data = marketIntents.length ? await loadBtcSnapshot() : null;
     const result = await answerTurn({ question, history, referenceBlock, eli5, mode }, { data, aiRun });
-    if (modelCalled) {
-      await doCall(env, 'global', '/bump', { checks: [{ key: 'model_hour', windowMs: HOUR }, { key: 'model_day', windowMs: DAY }], now });
-    }
 
     let answer = await stripLinks(String(result && result.answer || ''));
     if (/nice try/i.test(answer)) return silentResponse(corsHeaders);
-    const oc = await checkOutput(answer, { kids: minor });
+    const oc = await checkOutput(answer, { kids: minor, canary });
     if (!oc.ok || !answer) return silentResponse(corsHeaders);
     if (minor) {
       // Fail closed for Kids: the safety check must pass. Missing, error or timeout
@@ -489,11 +530,11 @@ async function handleAI(request, env, corsHeaders) {
           const timeout = new Promise((resolve) => { timer = setTimeout(() => resolve(false), ms); });
           const runCheck = async () => {
             if (typeof env.nachoKidsSafetyCheck === 'function') return env.nachoKidsSafetyCheck(answer, { question });
+            if (!(await reserveSharedModel(env, idTok, appTok))) return false;
             const res = await env.AI.run('@cf/meta/llama-guard-3-8b', { messages: [
               { role: 'user', content: question.slice(0, 1000) },
               { role: 'assistant', content: answer.slice(0, 2000) },
             ] });
-            await doCall(env, 'global', '/bump', { checks: [{ key: 'model_hour', windowMs: HOUR }, { key: 'model_day', windowMs: DAY }], now });
             const v = res && res.response;
             if (v && typeof v === 'object' && typeof v.safe === 'boolean') return v.safe === true;
             const verdict = typeof v === 'string' ? v.trim().toLowerCase() : '';

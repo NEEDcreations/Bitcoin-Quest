@@ -107,10 +107,7 @@ async function classify(text, opts) {
     const field = o.field || 'question';
     const scan = T.scanField(field, String(text || ''));
     let policy = policyHits(text);
-    // Asking Nacho for "your seed phrase" keeps today's canned safety reply.
-    if (policy.length && policy.every((p) => p === 'seed_of_nacho')) {
-        try { if (require('../nachoAnswers/guards').asksForSecrets(String(text || ''))) policy = []; } catch (e) { /* keep */ }
-    }
+    // Asking Nacho for its seed phrase is refused silently.
     let level = 'pass';
     if (scan.level === 'block') level = 'block';
     else if (policy.length) level = 'refuse';

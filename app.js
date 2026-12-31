@@ -3820,8 +3820,8 @@ window.nachoQuizAnswer = function(btn) {
         var _masterTimer = setTimeout(function() {
             if (!_masterAnswered) {
                 _masterAnswered = true;
-                console.warn('[Nacho] Master timer fired — pipeline took >15s for:', q);
-                reply('That\'s a great question! I\'m having a little trouble with my brain right now 🦌 Try asking me again in a moment, or explore the channels on the left to learn about Bitcoin!', 'fallback');
+                console.warn('[Nacho] Master timer fired, waiting for the answer');
+                _masterAnswered = false;
             }
         }, 15000);
 
@@ -3829,6 +3829,7 @@ window.nachoQuizAnswer = function(btn) {
             if (_masterAnswered) return;
             _masterAnswered = true;
             clearTimeout(_masterTimer);
+            if (result && result.blocked === true) return;
             var extra = '';
             if (result && result.siteAction) {
                 extra = '<br><br><button onclick="event.preventDefault();' + result.siteAction + '" style="width:100%;padding:10px;background:var(--accent);border:none;border-radius:8px;color:#fff;font-size:0.9rem;font-weight:700;cursor:pointer;font-family:inherit;">' + (result.siteLabel || 'Go →') + '</button>';

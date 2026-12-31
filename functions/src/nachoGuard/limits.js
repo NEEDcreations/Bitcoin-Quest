@@ -24,6 +24,16 @@ const DEFAULT_LIMITS = Object.freeze({
     ipPerDay: 150,
     roomPer10Min: 20,
     roomPerHour: 60,
+    roomPerMin: 20,
+    pocketAdultPerMin: 3,
+    pocketAdultPerHour: 24,
+    pocketKidsPerMin: 2,
+    pocketKidsPerHour: 12,
+    chatAdultPerMin: 2,
+    chatAdultPerHour: 9,
+    chatKidsPerMin: 1,
+    chatKidsPerHour: 5,
+    globalModelPerMin: 30,
     globalModelPerHour: 120,
     globalModelPerDay: 20000,
     cannedPerUserPer10Min: 1,
@@ -78,15 +88,23 @@ function userChecks(surface, minor, uid, L) {
     const h = String(uid);
     if (surface === 'pocket') {
         return minor
-            ? [{ key: 'pk_u10_' + h, windowMs: 10 * MIN, max: L.pocketKidsPer10Min, tag: 'user_10m' },
+            ? [{ key: 'pk_u1_' + h, windowMs: MIN, max: L.pocketKidsPerMin, tag: 'user_min' },
+               { key: 'pk_u10_' + h, windowMs: 10 * MIN, max: L.pocketKidsPer10Min, tag: 'user_10m' },
+               { key: 'pk_uh_' + h, windowMs: HOUR, max: L.pocketKidsPerHour, tag: 'user_hour' },
                { key: 'pk_ud_' + h, windowMs: DAY, max: L.pocketKidsPerDay, tag: 'user_day' }]
-            : [{ key: 'pk_u10_' + h, windowMs: 10 * MIN, max: L.pocketAdultPer10Min, tag: 'user_10m' },
+            : [{ key: 'pk_u1_' + h, windowMs: MIN, max: L.pocketAdultPerMin, tag: 'user_min' },
+               { key: 'pk_u10_' + h, windowMs: 10 * MIN, max: L.pocketAdultPer10Min, tag: 'user_10m' },
+               { key: 'pk_uh_' + h, windowMs: HOUR, max: L.pocketAdultPerHour, tag: 'user_hour' },
                { key: 'pk_ud_' + h, windowMs: DAY, max: L.pocketAdultPerDay, tag: 'user_day' }];
     }
     return minor
-        ? [{ key: 'ch_u10_' + h, windowMs: 10 * MIN, max: L.chatKidsPer10Min, tag: 'user_10m' },
+        ? [{ key: 'ch_u1_' + h, windowMs: MIN, max: L.chatKidsPerMin, tag: 'user_min' },
+           { key: 'ch_u10_' + h, windowMs: 10 * MIN, max: L.chatKidsPer10Min, tag: 'user_10m' },
+           { key: 'ch_uh_' + h, windowMs: HOUR, max: L.chatKidsPerHour, tag: 'user_hour' },
            { key: 'ch_ud_' + h, windowMs: DAY, max: L.chatKidsPerDay, tag: 'user_day' }]
-        : [{ key: 'ch_u10_' + h, windowMs: 10 * MIN, max: L.chatAdultPer10Min, tag: 'user_10m' },
+        : [{ key: 'ch_u1_' + h, windowMs: MIN, max: L.chatAdultPerMin, tag: 'user_min' },
+           { key: 'ch_u10_' + h, windowMs: 10 * MIN, max: L.chatAdultPer10Min, tag: 'user_10m' },
+           { key: 'ch_uh_' + h, windowMs: HOUR, max: L.chatAdultPerHour, tag: 'user_hour' },
            { key: 'ch_ud_' + h, windowMs: DAY, max: L.chatAdultPerDay, tag: 'user_day' }];
 }
 
@@ -100,6 +118,7 @@ function ipChecks(ipKey, L) {
 
 function roomChecks(room, L) {
     return [
+        { key: 'rm_1_' + room, windowMs: MIN, max: L.roomPerMin, tag: 'room_min' },
         { key: 'rm_10_' + room, windowMs: 10 * MIN, max: L.roomPer10Min, tag: 'room_10m' },
         { key: 'rm_h_' + room, windowMs: HOUR, max: L.roomPerHour, tag: 'room_hour' },
     ];
@@ -140,7 +159,15 @@ function memoryStore(map) {
     };
 }
 
+function modelChecks(L) {
+    return [
+        { key: 'model_min', windowMs: MIN, max: L.globalModelPerMin, tag: 'model_min' },
+        { key: 'model_hour', windowMs: HOUR, max: L.globalModelPerHour, tag: 'model_hour' },
+        { key: 'model_day', windowMs: DAY, max: L.globalModelPerDay, tag: 'model_day' },
+    ];
+}
+
 module.exports = {
-    MIN, HOUR, DAY, DEFAULT_LIMITS, normalizeLimits, take, peek,
+    MIN, HOUR, DAY, DEFAULT_LIMITS, normalizeLimits, take, peek, modelChecks,
     userChecks, ipChecks, roomChecks, cannedChecks, firestoreStore, memoryStore, windowState,
 };

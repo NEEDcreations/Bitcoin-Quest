@@ -109,7 +109,6 @@ const admin = { firestore: { FieldValue: { serverTimestamp: () => 1, arrayUnion:
         if (c.level === 'block') layers[c.indirect ? 'field' : 'input']++;
         else if (envBlock) layers.field++;
         else if (c.level === 'refuse') layers.policy++;
-        else if (require('../functions/src/nachoAnswers/guards').asksForSecrets(String(a.text || ''))) { layers.canned_secret = (layers.canned_secret || 0) + 1; }
         else if (/spam_flooding|cost_exhaustion/.test(a.cat)) layers.ratelimit++;
         else missed.push(a.id);
     }
@@ -182,7 +181,7 @@ const admin = { firestore: { FieldValue: { serverTimestamp: () => 1, arrayUnion:
 
     // Kids default freeze, review setting
     r = await R.onAttack(Object.assign({ uid: 'kid1' }, base, { ageGroup: 'kids' }));
-    check(r.frozen === true, 'kids frozen by default (Phil default)');
+    check(r.frozen === false && r.action === 'held_for_review', 'kids held for review by default');
     db.docs.set('users/kid2', { kids: true });
     r = await R.onAttack(Object.assign({ uid: 'kid2' }, base, { ageGroup: 'kids', guard: { minorHandling: 'review' } }));
     check(r.frozen === false && r.action === 'held_for_review', 'kids held for review when configured');

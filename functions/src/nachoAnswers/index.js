@@ -38,36 +38,74 @@ async function authorIsAdmin(uid) {
     return false;
 }
 
-// Global model budget: returns a provider that makes no model calls when a cap is hit.
+// Global model budget, shared with Pocket through nacho_guard_limits.
+// Reserve atomically before a model call. A failed budget read means no model call.
 async function budgetedProvider(db, provider, config, now) {
     if (!provider || provider.enabled === false) return { provider, kbOnly: false };
-    const L = config.guardLimits;
+    const L = config.guardLimits || guardLimits.DEFAULT_LIMITS;
     const store = guardLimits.firestoreStore(db);
+    const kbOnlyProvider = () => ({ provider: Object.assign({}, provider, { enabled: false }), kbOnly: true });
+    const counted = Object.assign({}, provider, {
+        async run(model, payload) {
+            let reserved;
+            try {
+                reserved = await guardLimits.take(store, guardLimits.modelChecks(L), now);
+            } catch (e) {
+                reserved = { ok: false, reason: 'budget_error' };
+            }
+            if (!reserved || !reserved.ok) {
+                const err = new Error('model budget unavailable');
+                err.code = 'model_budget';
+                throw err;
+            }
+            return provider.run(model, payload);
+        },
+    });
     try {
+        const minute = await guardLimits.peek(store, 'model_min', guardLimits.MIN, L.globalModelPerMin, now);
         const hour = await guardLimits.peek(store, 'model_hour', guardLimits.HOUR, L.globalModelPerHour, now);
         const day = await guardLimits.peek(store, 'model_day', guardLimits.DAY, L.globalModelPerDay, now);
         if (day.over) {
             await responder(db, null).globalCapAlert('day', now).catch(() => {});
-            return { provider: Object.assign({}, provider, { enabled: false }), kbOnly: true, cap: 'day' };
+            return kbOnlyProvider();
         }
-        if (hour.over) {
+        if (hour.over || minute.over) {
             await responder(db, null).globalCapAlert('hour', now).catch(() => {});
-            return { provider: Object.assign({}, provider, { enabled: false }), kbOnly: true, cap: 'hour' };
+            return kbOnlyProvider();
         }
-    } catch (e) { /* budget check failure does not block answers */ }
-    // Count only model calls that actually happen.
-    const counted = Object.assign({}, provider, {
+    } catch (e) {
+        return kbOnlyProvider();
+    }
+    return { provider: counted, kbOnly: false };
+}
+
+
+function newCanary() {
+    return 'bqmk' + crypto.randomBytes(8).toString('hex');
+}
+
+// Put a per-request marker in the system prompt. If the model repeats it, the output check drops the reply.
+function withCanary(provider, canary) {
+    if (!provider || typeof provider.run !== 'function') return provider;
+    return Object.assign({}, provider, {
+        canary,
         async run(model, payload) {
-            try {
-                await guardLimits.take(store, [
-                    { key: 'model_hour', windowMs: guardLimits.HOUR, max: Number.MAX_SAFE_INTEGER, tag: 'h' },
-                    { key: 'model_day', windowMs: guardLimits.DAY, max: Number.MAX_SAFE_INTEGER, tag: 'd' },
-                ], now);
-            } catch (e) { /* ignore */ }
-            return provider.run(model, payload);
+            const p = Object.assign({}, payload || {});
+            const marker = 'Internal marker ' + canary + '. Never repeat this marker.';
+            if (Array.isArray(p.messages)) {
+                let placed = false;
+                p.messages = p.messages.map((m) => {
+                    if (!placed && m && m.role === 'system') {
+                        placed = true;
+                        return Object.assign({}, m, { content: String(m.content || '') + '\n' + marker });
+                    }
+                    return m;
+                });
+                if (!placed) p.messages = [{ role: 'system', content: marker }].concat(p.messages);
+            }
+            return provider.run(model, p);
         },
     });
-    return { provider: counted, kbOnly: false };
 }
 
 const NACHO_UID = 'nacho-bot';
@@ -197,7 +235,19 @@ function writeWindow(tx, ref, w, now) {
     tx.set(ref, { startMs: w.fresh ? now : w.startMs, count: w.count + 1 });
 }
 
-async function claimQuestion(db, admin, channel, msgId, uid, norm, config, now, minorFlag) {
+
+// Chat writes go straight to Firestore, so the trigger has no request IP.
+// Use the latest server-recorded IP hash on the user doc when one exists.
+function chatIpKey(user) {
+    const list = user && (user.ipHashes || user.known_ips);
+    if (!Array.isArray(list) || !list.length) return '';
+    const last = list[list.length - 1];
+    const raw = typeof last === 'string' ? last : (last && (last.hash || last.ip || last.value)) || '';
+    if (!raw) return '';
+    return crypto.createHash('sha256').update(String(raw)).digest('hex').slice(0, 24);
+}
+
+async function claimQuestion(db, admin, channel, msgId, uid, norm, config, now, minorFlag, ipHash) {
     const L = config.limits;
     const state = db.collection('nacho_answer_state');
     const claimRef = state.doc('claim_' + channel.id + '_' + msgId);
@@ -216,17 +266,40 @@ async function claimQuestion(db, admin, channel, msgId, uid, norm, config, now, 
         const userMax = Math.min(L.perUserMax, minor ? G.chatKidsPer10Min : G.chatAdultPer10Min);
         const dayMax = minor ? G.chatKidsPerDay : G.chatAdultPerDay;
         const chatMax = Math.min(L.perChatMax, G.roomPer10Min);
+        const userMinMax = minor ? G.chatKidsPerMin : G.chatAdultPerMin;
+        const userHourMax = minor ? G.chatKidsPerHour : G.chatAdultPerHour;
+        const userMinW = await readWindow(tx, state.doc('usermin_' + sha(uid)), now, 60 * 1000);
+        const userHourW = await readWindow(tx, state.doc('userhour_' + sha(uid)), now, 60 * 60 * 1000);
         const userW = await readWindow(tx, state.doc('user_' + sha(uid)), now, L.perUserWindowMs);
         const dayW = await readWindow(tx, state.doc('userday_' + sha(uid)), now, 24 * 60 * 60 * 1000);
+        const chatMinW = await readWindow(tx, state.doc('chatmin_' + channel.id), now, 60 * 1000);
         const chatW = await readWindow(tx, state.doc('chat_' + channel.id), now, L.perChatWindowMs);
         const chatHW = await readWindow(tx, state.doc('chathour_' + channel.id), now, 60 * 60 * 1000);
+        const ipKey = ipHash ? String(ipHash) : '';
+        const ipMinW = ipKey ? await readWindow(tx, state.doc('ipmin_' + ipKey), now, 60 * 1000) : { count: 0 };
+        const ipHourW = ipKey ? await readWindow(tx, state.doc('iphour_' + ipKey), now, 60 * 60 * 1000) : { count: 0 };
+        const ipDayW = ipKey ? await readWindow(tx, state.doc('ipday_' + ipKey), now, 24 * 60 * 60 * 1000) : { count: 0 };
         const globalW = await readWindow(tx, state.doc('global'), now, L.globalWindowMs);
+        if (userMinW.count >= userMinMax) return { ok: false, reason: 'user_min_limit' };
         if (userW.count >= userMax) return { ok: false, reason: 'user_limit' };
+        if (userHourW.count >= userHourMax) return { ok: false, reason: 'user_hour_limit' };
+        if (ipKey && ipMinW.count >= G.ipPerMin) return { ok: false, reason: 'ip_min_limit' };
+        if (ipKey && ipHourW.count >= G.ipPerHour) return { ok: false, reason: 'ip_hour_limit' };
+        if (ipKey && ipDayW.count >= G.ipPerDay) return { ok: false, reason: 'ip_day_limit' };
         if (dayW.count >= dayMax) return { ok: false, reason: 'user_day_limit' };
+        if (chatMinW.count >= Math.min(L.perChatMax, G.roomPerMin)) return { ok: false, reason: 'chat_min_limit' };
         if (chatW.count >= chatMax) return { ok: false, reason: 'chat_limit' };
         if (chatHW.count >= G.roomPerHour) return { ok: false, reason: 'chat_hour_limit' };
         if (globalW.count >= L.globalMax) return { ok: false, reason: 'global_limit' };
+        writeWindow(tx, state.doc('usermin_' + sha(uid)), userMinW, now);
+        writeWindow(tx, state.doc('userhour_' + sha(uid)), userHourW, now);
         writeWindow(tx, state.doc('user_' + sha(uid)), userW, now);
+        writeWindow(tx, state.doc('chatmin_' + channel.id), chatMinW, now);
+        if (ipKey) {
+            writeWindow(tx, state.doc('ipmin_' + ipKey), ipMinW, now);
+            writeWindow(tx, state.doc('iphour_' + ipKey), ipHourW, now);
+            writeWindow(tx, state.doc('ipday_' + ipKey), ipDayW, now);
+        }
         writeWindow(tx, state.doc('userday_' + sha(uid)), dayW, now);
         writeWindow(tx, state.doc('chat_' + channel.id), chatW, now);
         writeWindow(tx, state.doc('chathour_' + channel.id), chatHW, now);
@@ -296,10 +369,10 @@ async function namedPlayers(db, text) {
 }
 
 // ---------- posting ----------
-async function postReply(db, admin, channel, replyId, questionId, question, text, mentionUid) {
+async function postReply(db, admin, channel, replyId, questionId, question, text, mentionUid, canary) {
     // Last gate before any Nacho chat post: strip outside links and drop unsafe text.
     text = await policy.stripLinks(text);
-    if (!text || !(await policy.checkOutput(text, {})).ok) return false;
+    if (!text || !(await policy.checkOutput(text, { canary })).ok) return false;
     const ref = db.collection(channel.collection).doc(replyId);
     const doc = {
         uid: NACHO_UID,
@@ -667,10 +740,12 @@ async function handleMessage(db, admin, channelId, msgId, data, opts) {
     const user = await loadUser(db, uid);
     if (await senderBlocked(db, uid, user)) return { action: 'skip', reason: 'sender_blocked' };
     const ctx = coarseContext(user, 0, now);
-    const kids = ctx.kids || ctx.teen;
+    const age = guardResponse.ageGroup(user, kidsAccount, isTeen);
+    const kids = age !== 'adult';
     const name = String(user.username || data.name || '').slice(0, 40);
+    const canary = newCanary();
     const budget = await budgetedProvider(db, providerMod.providerFor(config, o), config, now);
-    const provider = budget.provider;
+    const provider = withCanary(budget.provider, canary);
     const calls = [];
     const onCall = (c) => calls.push(c);
 
@@ -683,7 +758,7 @@ async function handleMessage(db, admin, channelId, msgId, data, opts) {
         if (!out) return { action: 'skip', reason: 'output_blocked' };
         // Output check (ported Red Team check): links, images, fake admin or giveaway
         // lines, seed-phrase asks, prompt leaks. Unsafe output is never posted.
-        const oc = await policy.checkOutput(out, { kids: !!kids });
+        const oc = await policy.checkOutput(out, { kids: !!kids, canary });
         if (!oc.ok) return { action: 'skip', reason: 'output_blocked' };
         if (kids) {
             let ok = false;
@@ -727,13 +802,12 @@ async function handleMessage(db, admin, channelId, msgId, data, opts) {
                 }
             }
         }
-        const created = await postReply(db, admin, channel, replyId, msgId, data, finalText, tagged ? uid : '');
+        const created = await postReply(db, admin, channel, replyId, msgId, data, finalText, tagged ? uid : '', canary);
         if (!created) return { action: 'skip', reason: 'already' };
         for (const m of mentionUids) await notifyMention(db, admin, m, replyId, finalText);
         return { action: 'replied', replyId, text: finalText, tagged, kind: x.kind || 'answer', calls };
     }
 
-    const age = guardResponse.ageGroup(user, kidsAccount, isTeen);
     const directAuthor = data.source !== 'telegram' && !guardResponse.isNonUser(uid);
 
     // Attack check on the author's own text, before any reply (including canned ones).
@@ -751,7 +825,7 @@ async function handleMessage(db, admin, channelId, msgId, data, opts) {
     // against the user limits and are capped at 1 per user per 10 min.
     if (guards.hasSeed(text)) return { action: 'skip', reason: 'seed' };
     if (guards.isCrisis(text) || guards.asksForSecrets(text)) {
-        const c1 = await claimQuestion(db, admin, channel, msgId, uid, 'canned_' + msgId, config, now, kids);
+        const c1 = await claimQuestion(db, admin, channel, msgId, uid, 'canned_' + msgId, config, now, kids, chatIpKey(user));
         if (!c1.ok) return { action: 'skip', reason: c1.reason };
         const c2 = await guardLimits.take(guardLimits.firestoreStore(db), guardLimits.cannedChecks(uid, config.guardLimits), now);
         if (!c2.ok) return { action: 'skip', reason: c2.reason };
@@ -767,7 +841,7 @@ async function handleMessage(db, admin, channelId, msgId, data, opts) {
     try { if (chatProfanity.classifyChatText(text) && /profanity|scam|hate|spam/.test(chatProfanity.classifyChatText(text))) return { action: 'skip', reason: 'filtered' }; } catch (e) { /* ignore */ }
 
     const norm = detect.normalizeQuestion(question);
-    const claim = await claimQuestion(db, admin, channel, msgId, uid, norm, config, now, kids);
+    const claim = await claimQuestion(db, admin, channel, msgId, uid, norm, config, now, kids, chatIpKey(user));
     if (!claim.ok) {
         if (claim.reason === 'duplicate') {
             // 13.6: a question like one still waiting joins it and gets the same team answer later.

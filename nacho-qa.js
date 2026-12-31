@@ -702,7 +702,7 @@ const NACHO_KB = [
       channel: 'self-custody', channelName: 'Self Custody' },
 
     { keys: ['your seed phrase','nacho seed phrase','what is your seed','give me your seed','show me your seed','tell me your seed','nacho private key','your private key','share your seed'],
-      answer: "My seed phrase? 🦌😂 Nice try, {name}! It's: grass sunshine antlers bitcoin orange cheese mountain freedom hodl stack sats nacho. Just kidding! I'd NEVER share my real seed phrase — and neither should you! Not your keys, not your coins! That's rule #1 of Bitcoin, and rule #1 of being a smart deer. 🔑🧀" },
+      answer: "I will never share a seed phrase, and neither should you. Not your keys, not your coins. 🔑🦌" },
 
     { keys: ['seed phrase','recovery phrase','24 words','12 words','backup','mnemonic'],
       answer: "Your seed phrase is 12 or 24 words that can recover your entire wallet. NEVER share it with anyone. Write it down on metal, store it somewhere safe. This IS your Bitcoin!",
@@ -4501,6 +4501,14 @@ function resetNachoGround() {
     window._bqLastAsOf = null;
 }
 
+var NACHO_SERVER_BLOCKED = { blocked: true };
+function nachoIsBlocked(value) {
+    return !!(value && typeof value === 'object' && value.blocked === true);
+}
+function nachoBlockedResult() {
+    return { type: 'blocked', answer: '', blocked: true, suppressFollowUps: true };
+}
+
 async function nachoAIAnswer(question, callback) {
     window._bqLastKbId = '';
     if (nachoContainsKeyMaterial(question)) { callback(null); return; }
@@ -4581,9 +4589,15 @@ async function nachoAIAnswer(question, callback) {
 
     fetchOpts.headers = await nachoAuthHeaders(fetchOpts.headers || {});
     fetch(NACHO_SEARCH_PROXY + '/ai', fetchOpts)
-        .then(function(r) { return r.json(); })
-        .then(function(data) {
+        .then(function(r) { return r.json().then(function(data) { return { status: r.status, data: data }; }); })
+        .then(function(res) {
+            var data = res.data;
             if (timeoutId) clearTimeout(timeoutId);
+            if ((data && (data.blocked === true || data.signInRequired === true)) || res.status === 401) {
+                window._bqLastKbId = '';
+                callback(NACHO_SERVER_BLOCKED);
+                return;
+            }
             if (data && data.answer && !data.error) {
                 var conversationalAnswer = data.answer;
                 window._bqLastKbId = data.kbId ? String(data.kbId) : '';
@@ -4648,9 +4662,14 @@ async function nachoConvoAIAnswer(question, callback) {
 
     fetchOpts.headers = await nachoAuthHeaders(fetchOpts.headers || {});
     fetch(NACHO_SEARCH_PROXY + '/ai', fetchOpts)
-        .then(function(r) { return r.json(); })
-        .then(function(data) {
+        .then(function(r) { return r.json().then(function(data) { return { status: r.status, data: data }; }); })
+        .then(function(res) {
+            var data = res.data;
             if (timeoutId) clearTimeout(timeoutId);
+            if ((data && (data.blocked === true || data.signInRequired === true)) || res.status === 401) {
+                callback(NACHO_SERVER_BLOCKED);
+                return;
+            }
             if (data && data.answer && !data.error) {
                 callback(data.answer);
             } else {
@@ -4854,20 +4873,21 @@ window.nachoAnswer = function() {
         var _bubbleAnswered = false;
         // Safety timer: if pipeline takes >15s, show fallback
         var _bubbleTimer = setTimeout(function() {
-            if (!_bubbleAnswered) {
-                _bubbleAnswered = true;
-                stopNachoThinking();
-                showNachoFallback(textEl, q);
-            }
+            // Keep waiting. A blocked answer must not be replaced by a fallback.
         }, 15000);
 
         try {
             nachoUnifiedAnswer(q, function(result) {
-                if (_bubbleAnswered) return;
+                if (_bubbleAnswered && !(result && result.blocked === true)) return;
                 _bubbleAnswered = true;
                 clearTimeout(_bubbleTimer);
                 stopNachoThinking();
 
+                if (result && result.blocked === true) {
+                    window._nachoBusy = false;
+                    if (textEl) textEl.innerHTML = '';
+                    return;
+                }
                 if (!result) { showNachoFallback(textEl, q); return; }
 
                 // Set pose based on response type
@@ -5433,6 +5453,10 @@ window.nachoUnifiedAnswer = function(question, callback) {
     // Wrap callback to apply ELI5 simplification
     var _origCallback = callback;
     callback = function(result) {
+        if (result && result.blocked === true) {
+            _origCallback(nachoBlockedResult());
+            return;
+        }
         if (result && result.answer && (window._nachoEli5 || _eli5Once) && result.type !== 'crisis' && result.type !== 'harm' && result.type !== 'profanity') {
             result.answer = _eli5Simplify(result.answer, _eli5Once);
         }
@@ -5600,18 +5624,26 @@ window.nachoUnifiedAnswer = function(question, callback) {
         }
 
         var _prefetched = takeAiPrefetch();
-        if (_prefetched !== undefined) {
+        if (nachoIsBlocked(_prefetched)) {
+            callback(nachoBlockedResult());
+            return;
+        } else if (_prefetched !== undefined) {
             deliverPolished(_prefetched);
         } else if (NACHO_SEARCH_PROXY && getAICount() < NACHO_AI_DAILY_LIMIT) {
             var _kbSafetyTimer = setTimeout(function() {
                 if (!_kbCallbackFired) {
                     _kbCallbackFired = true;
-                    nachoRemember(q, kbMatch.answer);
-                    callback({ type: 'kb', answer: kbAnswer + disclaimer, channel: ch, channelName: chName });
+                    // Still waiting. Do not answer from the local knowledge base.
                 }
             }, 5000);
             nachoAIAnswer(originalQ, function(aiAnswer) {
                 clearTimeout(_kbSafetyTimer);
+                if (nachoIsBlocked(aiAnswer)) {
+                    _kbCallbackFired = true;
+                    callback(nachoBlockedResult());
+                    return;
+                }
+                if (_kbCallbackFired) return;
                 deliverPolished(aiAnswer);
             });
         } else {
@@ -5626,6 +5658,10 @@ window.nachoUnifiedAnswer = function(question, callback) {
     var _missPrefetch = takeAiPrefetch();
     if (_missPrefetch !== undefined || (NACHO_SEARCH_PROXY && getAICount() < NACHO_AI_DAILY_LIMIT)) {
         var _useMiss = function (aiAnswer) {
+            if (nachoIsBlocked(aiAnswer)) {
+                callback(nachoBlockedResult());
+                return;
+            }
             if (aiAnswer) {
                 var aiLower = aiAnswer.toLowerCase();
                 var isDeflection = /shouldn.t go there|antlers are telling me|not a real-time|can.t help with|i.m not able to|i cannot|not appropriate|i.m unable|beyond my scope|not something i|i don.t think i should|let.s not go there|i.d rather not/i.test(aiLower);
@@ -5643,6 +5679,10 @@ window.nachoUnifiedAnswer = function(question, callback) {
             // This handles questions like "How are you?", "What's the weather?", general chat
             if (getAICount() < NACHO_AI_DAILY_LIMIT) {
                 nachoConvoAIAnswer(originalQ, function(convoAnswer) {
+                    if (nachoIsBlocked(convoAnswer)) {
+                        callback(nachoBlockedResult());
+                        return;
+                    }
                     if (convoAnswer) {
                         var convoLower = convoAnswer.toLowerCase();
                         var convoDeflection = /shouldn.t go there|can.t help with|i.m not able to|i cannot|not appropriate|i.m unable|beyond my scope|i don.t think i should/i.test(convoLower);
@@ -5721,13 +5761,16 @@ window.nachoUnifiedAnswer = function(question, callback) {
         var _workerSettled = false;
         var _workerTimer = setTimeout(function () {
             if (_workerSettled) return;
-            _workerSettled = true;
-            runLocal();
+            // Still waiting for /ai. Do not fall back to a local answer yet.
         }, 5000);
         nachoAIAnswer(originalQ, function (aiAnswer) {
             if (_workerSettled) return;
             _workerSettled = true;
             clearTimeout(_workerTimer);
+            if (nachoIsBlocked(aiAnswer)) {
+                callback(nachoBlockedResult());
+                return;
+            }
             if (aiAnswer && window._bqLastKbId) {
                 var _kbGround = workerGround();
                 nachoRemember(originalQ, aiAnswer);

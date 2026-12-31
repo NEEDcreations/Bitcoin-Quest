@@ -37,6 +37,7 @@ function makeEnv(opts = {}) {
     verifyIdToken: async (t) => (opts.tokens && opts.tokens[t]) || null,
     verifyAppCheck: async (t) => t === 'good-app-check',
     nachoUserLookup: async (uid) => (opts.users && opts.users[uid]) || null,
+    nachoReserveBudget: async () => opts.budget !== false,
     tokens: opts.tokens,
   };
 }

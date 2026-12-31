@@ -33,16 +33,37 @@ function createPocketReportHandler(deps) {
             const uid = who && (who.uid || who.sub);
             if (!uid || (who.firebase && who.firebase.sign_in_provider === 'anonymous')) return res.status(401).json({ ok: false });
             const body = req.body && typeof req.body === 'object' ? req.body : {};
+            const now = Date.now();
+            if (body.kind === 'budget') {
+                const config = await loadConfig(db);
+                const L = config.guardLimits || limits.DEFAULT_LIMITS;
+                let reserved = false;
+                try {
+                    const taken = await limits.take(limits.firestoreStore(db), limits.modelChecks(L), now);
+                    reserved = !!(taken && taken.ok);
+                } catch (e) { reserved = false; }
+                return res.status(200).json({ ok: true, reserved });
+            }
+            if (body.kind === 'report_failed') {
+                const hour = Math.floor(now / (60 * 60 * 1000));
+                await db.collection('nacho_guard_alert_state').doc('hour_' + hour).set({
+                    held: require('firebase-admin/firestore').FieldValue.increment(1),
+                }, { merge: true });
+                await db.collection('nacho_injection_log').add({
+                    atMs: now, surface: 'pocket', kind: 'report_failed', level: 'block', rules: [], account: '',
+                });
+                return res.status(200).json({ ok: true });
+            }
             const text = typeof body.text === 'string' ? body.text : '';
             if (!text || text.length > 4000) return res.status(400).json({ ok: false });
-            const now = Date.now();
             const rl = await limits.take(limits.firestoreStore(db), [
                 { key: 'pk_report_' + require('crypto').createHash('sha256').update(uid).digest('hex').slice(0, 32), windowMs: 10 * limits.MIN, max: 10, tag: 'report' },
             ], now);
             if (!rl.ok) return res.status(429).json({ ok: false });
 
-            const direct = body.direct === true;
-            const field = direct ? 'question' : (body.field === 'lang' ? 'lang' : body.field === 'kbContext' || body.field === 'appKnowledge' ? 'kbEntry' : 'thread');
+            // The server decides whether the text is the author's own question.
+            const field = body.field === 'question' ? 'question' : (body.field === 'lang' ? 'lang' : body.field === 'kbContext' || body.field === 'appKnowledge' ? 'kbEntry' : 'thread');
+            const direct = field === 'question';
             const v = await policy.classify(text, { field });
             if (v.level !== 'block' && v.level !== 'refuse') return res.status(200).json({ ok: true });
             const snap = await db.collection('users').doc(uid).get();

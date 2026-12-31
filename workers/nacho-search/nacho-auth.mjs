@@ -56,6 +56,17 @@ export async function verifyIdToken(token, fetchImpl) {
     if (typeof p.sub !== 'string' || !p.sub || p.sub.length > 128) return null;
     const provider = p.firebase && p.firebase.sign_in_provider;
     if (provider === 'anonymous') return null;
+    // checkRevoked: accounts:lookup rejects revoked, disabled, or deleted users.
+    const lookup = await (fetchImpl || fetch)('https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=AIzaSyDLwucmRxjoJp2KMBTi2ujf0mlVkgLHyKk', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ idToken: token }),
+    });
+    if (!lookup.ok) return null;
+    const info = await lookup.json();
+    const user = info && Array.isArray(info.users) ? info.users[0] : null;
+    if (!user || user.localId !== p.sub || user.disabled === true) return null;
+    if (user.validSince && Number(p.auth_time) < Number(user.validSince)) return null;
     return { uid: p.sub, admin: p.admin === true };
   } catch (e) { return null; }
 }

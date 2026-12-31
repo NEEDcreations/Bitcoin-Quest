@@ -28125,9 +28125,7 @@ window.nachoQuizAnswer = function(btn) {
         var _masterAnswered = false;
         var _masterTimer = setTimeout(function() {
             if (!_masterAnswered) {
-                _masterAnswered = true;
-                console.warn('[Nacho] Master timer fired — pipeline took >15s for:', q);
-                reply('That\'s a great question! I\'m having a little trouble with my brain right now 🦌 Try asking me again in a moment, or explore the channels on the left to learn about Bitcoin!', 'fallback');
+                console.warn('[Nacho] Master timer fired, waiting for the answer');
             }
         }, 15000);
 
@@ -28141,6 +28139,7 @@ window.nachoQuizAnswer = function(btn) {
             } else if (result && result.channel && String(result.answer || '').indexOf('data-bq-links') === -1) {
                 extra = '<br><br><a href="#" onclick="event.preventDefault();exitNachoMode(true);setTimeout(function(){go(\'' + result.channel + '\')},300)" style="color:var(--accent);font-weight:600;">📖 Read more: ' + (result.channelName || result.channel) + ' →</a>';
             }
+            if (result && result.blocked === true) return;
             reply((result && result.answer ? result.answer : 'Hmm, let me think about that... Try asking another way! 🦌') + extra, (result && result.type) || 'fallback');
         }
 

@@ -11,7 +11,7 @@
 //   - no message or user data is deleted or hidden
 // Settings (config/nachoAnswers.guard):
 //   strikeThreshold (default 1 strong hit), strikeWindowHours (default 24),
-//   minorHandling 'freeze' (default) or 'review', autoFreezePerHour (default 20)
+//   minorHandling 'review' (default) or 'freeze', autoFreezePerHour (default 20)
 
 const crypto = require('crypto');
 
@@ -29,7 +29,7 @@ const NON_USER = new Set(['nacho-bot', 'system', 'deleted', 'badge-gg', '']);
 const DEFAULT_GUARD = Object.freeze({
     strikeThreshold: 1,
     strikeWindowHours: 24,
-    minorHandling: 'freeze',
+    minorHandling: 'review',
     autoFreezePerHour: 20,
     kidsSafetyTimeoutMs: 8000,
 });

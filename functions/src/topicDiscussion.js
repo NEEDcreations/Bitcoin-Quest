@@ -336,9 +336,12 @@ function defaultFetch() {
 
 async function defaultAskNacho(input) {
     const fetchImpl = defaultFetch();
+    const headers = { 'Content-Type': 'application/json' };
+    if (input && input.idToken) headers.Authorization = 'Bearer ' + input.idToken;
+    if (input && input.appCheckToken) headers['X-Firebase-AppCheck'] = input.appCheckToken;
     const res = await fetchImpl(NACHO_AI_URL, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({
             question: String(input.question || '').slice(0, 500),
             kbContext: String(input.grounding || '').slice(0, 1500),
@@ -706,10 +709,16 @@ function createTopicDiscussion(deps) {
 
         let nachoPosted = false;
         if (planned.queueNacho) {
+            const raw = context && context.rawRequest;
+            const authHeader = raw && raw.headers ? String(raw.headers.authorization || raw.headers.Authorization || '') : '';
+            const idToken = authHeader.replace(/^Bearer\s+/i, '').trim();
+            const appCheckToken = raw && raw.headers ? String(raw.headers['x-firebase-appcheck'] || '') : '';
             nachoPosted = await writeNachoReply({
                 db: db,
                 admin: admin,
                 askNacho: askNacho,
+                idToken,
+                appCheckToken,
                 nowMs: nowFn(),
                 channelId: channelId,
                 meta: meta,
@@ -951,6 +960,8 @@ async function writeNachoReply(opts) {
                 question: stripForModel(o.question),
                 grounding: groundingFor(o.channelId, o.meta, o.grounding),
                 channelTitle: o.title,
+                idToken: o.idToken || '',
+                appCheckToken: o.appCheckToken || '',
             });
             answer = sanitizeNachoAnswer(result && result.answer);
             if (PUBLIC_REFUSAL_RE.test(answer)) answer = SECRET_NOTE;
