@@ -1079,6 +1079,27 @@
             visibility: hidden;
             pointer-events: none;
         }
+        /* Phones: the floating Quest pill must not cover an open buddy DM. */
+        @media (max-width: 900px) {
+            body:has(#dmWindow .buddy-dm-banner) #nachoQuestPill {
+                visibility: hidden !important;
+                pointer-events: none !important;
+            }
+            #dmWindow > div:has(> .buddy-dm-banner) > div:has(> #dmInput) {
+                box-sizing: border-box;
+                width: 100%;
+                min-width: 0;
+                padding-left: 12px !important;
+                padding-right: 12px !important;
+                gap: 6px !important;
+            }
+            #dmWindow > div:has(> .buddy-dm-banner) #dmInput {
+                box-sizing: border-box;
+                flex: 1 1 0% !important;
+                width: 0;
+                min-width: 0;
+            }
+        }
         .home-credits { background: rgba(255,255,255,0.03); border: 1px solid var(--border); border-radius: 16px; padding: 24px 30px; margin-bottom: 40px; text-align: left; }
         .home-credits p { color: var(--text-dim); font-size: 1rem; margin-bottom: 8px; line-height: 1.6; }
         .home-credits p:last-child { margin-bottom: 0; }
