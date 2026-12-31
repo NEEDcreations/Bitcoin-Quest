@@ -39,6 +39,9 @@ const DEFAULT_LIMITS = Object.freeze({
     philPerPlayerDailyCap: 2,
 });
 
+const guardDefaults = require('../nachoGuard/response').DEFAULT_GUARD;
+const limitDefaults = require('../nachoGuard/limits').DEFAULT_LIMITS;
+
 const DEFAULTS = Object.freeze({
     enabled: false,
     philUid: '',
@@ -75,6 +78,8 @@ function normalizeConfig(raw) {
         }
     }
     out.limits = limits;
+    out.guard = require('../nachoGuard/response').normalizeGuard(d.guard);
+    out.guardLimits = require('../nachoGuard/limits').normalizeLimits(d.guardLimits);
     return out;
 }
 
@@ -87,4 +92,5 @@ async function loadConfig(db) {
     }
 }
 
+void guardDefaults; void limitDefaults;
 module.exports = { CONFIG_PATH, MODELS, ALLOWED_MODELS, DEFAULTS, DEFAULT_LIMITS, normalizeConfig, loadConfig };

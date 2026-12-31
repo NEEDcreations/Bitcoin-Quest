@@ -2225,6 +2225,27 @@ service cloud.firestore {
     // append-only by convention; see the PR notes.
     // Seed phrase guard locks. Server (Admin SDK) writes only; the owner may
     // read their own lock so the app can explain it. Admins use adminAccountLocks.
+    // Nacho attack log, quarantine list, strikes, alert dedupe and limit counters.
+    // Server writes only. Append-only log: no client read, create, update or delete.
+    match /nacho_injection_log/{id} {
+      allow read, write: if false;
+    }
+    match /nacho_quarantine/{id} {
+      allow read, write: if false;
+    }
+    match /nacho_guard_strikes/{id} {
+      allow read, write: if false;
+    }
+    match /nacho_guard_alert_state/{id} {
+      allow read, write: if false;
+    }
+    match /nacho_guard_limits/{id} {
+      allow read, write: if false;
+    }
+    match /nacho_kb_review/{id} {
+      allow read, write: if false;
+    }
+
     match /account_locks/{uid} {
       allow read: if request.auth != null && request.auth.uid == uid;
     }
@@ -2243,7 +2264,7 @@ service cloud.firestore {
               || (d.hasChatFlair == true && ('chatFlairEmoji' in d || nook)));
       }
       allow read: if true;
-      allow create: if clientWritesOk() && ((
+      allow create: if !msgId.matches('^nacho-.*') && clientWritesOk() && ((
                     // Authenticated non-anonymous user messages only
                     request.auth != null
                     && !request.auth.token.firebase.sign_in_provider.matches('anonymous')
@@ -2269,6 +2290,9 @@ service cloud.firestore {
                     && (!('factionRaceFlair' in request.resource.data)
                         || (request.resource.data.get('hasFactionChampion', false) == true
                             && request.resource.data.factionRaceFlair == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.factionChampionFlair))
+                    // Players cannot mark their own message as a Nacho auto post
+                    && (request.resource.data.get('isNachoAuto', false) == false
+                        || ((request.resource.data.uid == 'nacho-bot' || request.resource.data.uid == 'system') && isAdmin()))
                     && request.resource.data.name is string
                     && request.resource.data.name.size() >= 2
                     && request.resource.data.name == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.username
@@ -2281,6 +2305,8 @@ service cloud.firestore {
                         || (request.resource.data.uid == 'nacho-bot'
                             && request.resource.data.text.size() <= 2000)
                         || (request.resource.data.get('isNachoAuto', false) == true
+                            && (request.resource.data.uid == 'nacho-bot' || request.resource.data.uid == 'system')
+                            && isAdmin()
                             && request.resource.data.text.size() <= 2000))
                     && request.resource.data.name is string
                     && request.resource.data.ts == request.time

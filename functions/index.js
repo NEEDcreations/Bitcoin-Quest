@@ -10676,9 +10676,43 @@ killSwitch.gateExports(exports, killSwitch.gatedNames(), {
     },
 });
 
+// Nacho attack alerts. Same SMTP secrets and sender pattern as the report alerts
+// (REPORT_MAIL_USER, REPORT_MAIL_PASS). Emails carry a masked account id and no attack text.
+const nachoMailUser = defineSecret('REPORT_MAIL_USER');
+const nachoMailPass = defineSecret('REPORT_MAIL_PASS');
+require('./src/nachoAnswers').setGuardDeps({
+    sendMail: async function (msg) {
+        const user = String(nachoMailUser.value() || '').trim();
+        const pass = nachoMailPass.value();
+        if (!/^[^\s<>"]+@[^\s<>"]+$/.test(user) || !pass) throw new Error('nacho alert mail is not configured');
+        const nodemailer = require('nodemailer');
+        const transporter = nodemailer.createTransport({ service: 'gmail', auth: { user: user, pass: pass } });
+        await transporter.sendMail({ from: '"Bitcoin Quest" <' + user + '>', to: msg.to, subject: msg.subject, text: msg.text });
+    },
+    isAdminUid: async function (uid) {
+        try { const rec = await admin.auth().getUser(uid); return !!(rec && rec.customClaims && rec.customClaims.admin === true); }
+        catch (e) { return true; } // If admin status is unknown, do not freeze automatically.
+    },
+});
+exports.flushNachoAttackDigest = onSchedule({
+    schedule: '5 * * * *', timeZone: 'UTC', secrets: [nachoMailUser, nachoMailPass], maxInstances: 1, retryCount: 0,
+}, async function () {
+    try {
+        return await require('./src/nachoAnswers').flushAttackDigest(db, admin);
+    } catch (e) {
+        console.error('[nachoGuard] digest flush failed');
+        return { sent: false };
+    }
+});
+
+// Pocket Nacho sends blocked requests here for the shared log, alerts and freeze rules.
+exports.reportPocketNachoAttack = require('firebase-functions/v2/https').onRequest({
+    region: 'us-central1', secrets: [nachoMailUser, nachoMailPass], maxInstances: 5, timeoutSeconds: 30,
+}, async (req, res) => require('./src/nachoAnswers').createPocketReport(db, admin)(req, res));
+
 // Nacho answers every question in Global chat. Server-only; kill switch
 // config/nachoAnswers.enabled (default OFF). See src/nachoAnswers/.
-exports.onGlobalChatNachoAnswer = onDocumentCreated({ document: 'global_chat/{msgId}', maxInstances: 5, timeoutSeconds: 60 }, async (event) => {
+exports.onGlobalChatNachoAnswer = onDocumentCreated({ document: 'global_chat/{msgId}', maxInstances: 5, timeoutSeconds: 60, secrets: [nachoMailUser, nachoMailPass] }, async (event) => {
     if (!event.data) return null;
     try {
         await require('./src/nachoAnswers').handleMessage(db, admin, 'global', event.params.msgId, event.data.data());

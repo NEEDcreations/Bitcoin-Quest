@@ -1200,6 +1200,8 @@ function formatChatText(text, mentionUid) {
     var nachoAnswer = arguments[2] === true;
     // Inline images/GIFs: render as image if it's a direct image URL
     text = text.replace(/(https?:\/\/[^\s<]+\.(?:gif|png|jpg|jpeg|webp)(?:\?[^\s<]*)?)/gi, function(url) {
+        // Nacho posts never embed images, so an image URL cannot load from another site.
+        if (nachoAnswer) return url;
         return '<a href="' + url + '" target="_blank" rel="noopener"><img src="' + url + '" style="max-width:100%;max-height:200px;border-radius:8px;margin-top:4px;display:block;cursor:pointer;" loading="lazy" onerror="this.style.display=\'none\';this.nextSibling.style.display=\'inline\'"><span style="display:none;color:var(--accent);word-break:break-all;">' + url + '</span></a>';
     });
     // Regular URLs (non-image)

@@ -3007,14 +3007,36 @@ function isCurrentEventQuestion(input) {
 
 // ---- Conversation memory (last 8 turns, per user, survives refresh) ----
 var _nachoConvoHistory = [];
-function nachoConvoStorageKey() {
-    var uid = 'guest';
+function nachoConvoUid() {
     try {
-        if (typeof auth !== 'undefined' && auth && auth.currentUser && auth.currentUser.uid) uid = auth.currentUser.uid;
-        else if (localStorage.getItem('btc_uid')) uid = localStorage.getItem('btc_uid');
+        if (typeof auth !== 'undefined' && auth && auth.currentUser && auth.currentUser.uid && !auth.currentUser.isAnonymous) return auth.currentUser.uid;
     } catch (e) {}
-    return 'btc_nacho_convo_' + uid;
+    return '';
 }
+function nachoConvoStorageKey() {
+    return 'btc_nacho_convo_' + (nachoConvoUid() || 'guest');
+}
+function nachoClearConvoStorage(uid) {
+    try {
+        if (uid) localStorage.removeItem('btc_nacho_convo_' + uid);
+        localStorage.removeItem('btc_nacho_convo_guest');
+    } catch (e) {}
+    _nachoConvoHistory = [];
+    window._nachoConvoHistory = _nachoConvoHistory;
+}
+// Sign-out or account switch: drop the previous account's local Nacho history.
+var _nachoConvoLastUid = null;
+function nachoWatchAccountSwitch() {
+    try {
+        if (typeof firebase === 'undefined' || !firebase.auth) return;
+        firebase.auth().onAuthStateChanged(function (user) {
+            var uid = user && !user.isAnonymous ? user.uid : '';
+            if (_nachoConvoLastUid !== null && _nachoConvoLastUid !== uid) nachoClearConvoStorage(_nachoConvoLastUid);
+            _nachoConvoLastUid = uid;
+        });
+    } catch (e) {}
+}
+if (typeof window !== 'undefined') setTimeout(nachoWatchAccountSwitch, 0);
 function nachoPersistConvo() {
     try {
         var slim = _nachoConvoHistory.slice(-8).map(function (t) {
@@ -4407,16 +4429,27 @@ function deepContentSearch(query) {
 }
 
 // ---- Web search via proxy (for questions Nacho can't answer locally) ----
-var NACHO_SEARCH_PROXY = localStorage.getItem('btc_nacho_search_proxy') || 'https://jolly-surf-219enacho-search.needcreations.workers.dev';
+var NACHO_SEARCH_PROXY = 'https://jolly-surf-219enacho-search.needcreations.workers.dev';
+try { localStorage.removeItem('btc_nacho_search_proxy'); } catch (e) {}
+
+// Adds the signed-in user's ID token and the App Check token. /ai requires both.
+async function nachoAuthHeaders(headers) {
+    try {
+        if (typeof auth !== 'undefined' && auth.currentUser && !auth.currentUser.isAnonymous) {
+            headers['Authorization'] = 'Bearer ' + (await auth.currentUser.getIdToken());
+        }
+    } catch (e) {}
+    try {
+        if (typeof firebase !== 'undefined' && firebase.appCheck) {
+            var ac = await firebase.appCheck().getToken(false);
+            if (ac && ac.token) headers['X-Firebase-AppCheck'] = ac.token;
+        }
+    } catch (e) {}
+    return headers;
+}
 
 // ---- Nacho AI (LLM via Cloudflare Workers AI) ----
 var NACHO_AI_DAILY_LIMIT = 30; // per user per day (AI is primary brain now)
-var NACHO_SYSTEM_PROMPT = "You are Nacho, a Bitcoin Maximalist deer mascot. Your PRIMARY source of truth is the kbContext provided — rephrase it conversationally but NEVER contradict it. If no kbContext, answer from pure Bitcoin maximalist principles. NEVER promote altcoins, DeFi, or NFTs. Bitcoin is the only cryptocurrency that matters. IMPORTANT: Be direct. Don't start with 'Great question!' or reword the user's question back at them. Just answer it straight. ALSO: Always acknowledge what the user said before answering. If they share excitement, mirror it. If they express concern, validate it. Keep responses warm, natural, and conversational. Use emojis sparingly to match tone. End with an invitation to learn more or a follow-up question when appropriate.";
-
-// Conversational mode prompt — used when topic is not Bitcoin-related
-// Nacho stays in character as a friendly deer but can engage with general topics
-var NACHO_CONVO_PROMPT = "You are Nacho, a cartoon Bitcoin Maximalist deer mascot who loves chatting. You are fun, warm, and genuinely helpful. When someone asks a non-Bitcoin question, answer it naturally and helpfully — don't refuse or redirect immediately. You're allowed to be curious, witty, and conversational. Keep responses SHORT (2-4 sentences max). Use emojis sparingly. Speak in Nacho's voice: confident, a little cheeky, always friendly. If there's a natural, non-forced way to connect the topic back to Bitcoin or freedom, do it — but only if it fits naturally. NEVER promote altcoins, financial advice, harmful content, or politics. Don't start responses with 'Of course!' or 'Great question!' — just answer directly like a friend would.";
-
 function getAICount() {
     var data = JSON.parse(localStorage.getItem('btc_nacho_ai_uses') || '{}');
     var today = new Date().toISOString().split('T')[0];
@@ -4546,6 +4579,7 @@ async function nachoAIAnswer(question, callback) {
 
     if (controller) { fetchOpts.signal = controller.signal; timeoutId = setTimeout(function() { controller.abort(); }, 15000); }
 
+    fetchOpts.headers = await nachoAuthHeaders(fetchOpts.headers || {});
     fetch(NACHO_SEARCH_PROXY + '/ai', fetchOpts)
         .then(function(r) { return r.json(); })
         .then(function(data) {
@@ -4612,6 +4646,7 @@ async function nachoConvoAIAnswer(question, callback) {
 
     if (controller) { fetchOpts.signal = controller.signal; timeoutId = setTimeout(function() { controller.abort(); }, 8000); }
 
+    fetchOpts.headers = await nachoAuthHeaders(fetchOpts.headers || {});
     fetch(NACHO_SEARCH_PROXY + '/ai', fetchOpts)
         .then(function(r) { return r.json(); })
         .then(function(data) {

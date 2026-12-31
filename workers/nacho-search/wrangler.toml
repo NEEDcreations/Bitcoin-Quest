@@ -8,3 +8,16 @@ binding = "AI"
 
 # BRAVE_API_KEY already exists on the live worker. Do not re-put it.
 # BRAVE_API_KEY
+
+# Shared rate limits, server-kept Pocket history and the blocked-request log.
+# Create the namespace on deploy (Rufus). Without it, /ai answers nothing.
+[[durable_objects.bindings]]
+name = "NACHO_GUARD"
+class_name = "NachoGuardDO"
+
+[[migrations]]
+tag = "nacho-guard-v1"
+new_sqlite_classes = ["NachoGuardDO"]
+
+[vars]
+NACHO_REPORT_URL = "https://us-central1-bitcoin-education-archive.cloudfunctions.net/reportPocketNachoAttack"

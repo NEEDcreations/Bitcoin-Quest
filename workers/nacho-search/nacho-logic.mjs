@@ -835,9 +835,8 @@ export async function answerTurn(body, deps) {
     const d = deps || {};
     const input = body || {};
     const question = String(input.question || "").trim();
-    if (detectInjection(question) || detectInjection(input.referenceBlock || "")) {
-        return refusal("injection");
-    }
+    // Injection checks run before this, in the Worker, with the shared tripwire.
+    // The old regex flagged ordinary questions (for example about base64).
     if (asksAssistantForSecrets(question)) {
         const packed = pack(question, secretSolicitationAnswer(), { deterministic: true, asOf: null });
         packed.refused = true;
