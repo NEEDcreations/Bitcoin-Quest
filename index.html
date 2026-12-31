@@ -2194,7 +2194,7 @@
                     <button type="button" class="bq-rail-row" id="bqRailMetrics" data-rail="metrics"><span aria-hidden="true">📊</span><span class="bq-rr-full">Bitcoin Metrics</span><span class="bq-rr-short">Metrics</span></button>
                     <button type="button" class="bq-rail-row" id="bqRailBadges" data-rail="badges"><span aria-hidden="true">🏅</span><span class="bq-rr-full">Badges &amp; Progress</span><span class="bq-rr-short">Badges</span></button>
                 </section>
-                <section class="bq-rail-card" id="bqRailBtcCard"><h3>Bitcoin</h3><div class="bq-rail-btc" id="bqRailBtc"><div><small>Price</small><strong id="bqRailPrice">—</strong></div><div><small>Block</small><strong id="bqRailBlock">—</strong></div></div></section>
+                <section class="bq-rail-card" id="bqRailBtcCard"><h3>Bitcoin</h3><div class="bq-rail-btc" id="bqRailBtc"><div><small>Price</small><strong id="bqRailPrice">—</strong></div><div><small>Block</small><strong id="bqRailBlock">—</strong></div></div><p id="homeOddsLinkRow"><a id="homeOddsLink" href="/resets.html">⏰ Timelines &amp; Odds</a></p></section>
                 <div id="bqRailAd" aria-label="Advertisement"></div>
             </aside>
             <div class="home-inner">
@@ -2381,7 +2381,8 @@
                     </div>
                     <button type="button" class="pn-pill" id="pnBannerPill" aria-label="Show what's new" aria-expanded="false" aria-controls="pnBannerRow" hidden>New &middot; Patch notes</button>
                 </div>
-                <p id="homeOddsLinkRow"><a id="homeOddsLink" href="/resets.html">⏰ Timelines &amp; Odds</a></p>
+                <!-- Narrow layouts show the Bitcoin card here. -->
+                <span id="bqBitcoinCardHome" hidden></span>
                 <script>
                 (function () {
                     // One-line "what's new" banner. Driven by the newest entry in /patch-notes.html
@@ -3119,6 +3120,7 @@
 
     <script src="/today-card.js?v=20261231_v2940" defer></script>
     <script src="/holiday-prompts.js?v=20261223_v2885" defer></script>
+    <script src="/home-clock.js?v=20261231_v2958" defer></script>
     <script src="/explore-topic.js?v=20261209_v2846" defer></script>
     <script src="/citadel-spark.js?v=20261220_v2877" defer></script>
     <script src="/achievement-share.js?v=20261220_v2879" defer></script>

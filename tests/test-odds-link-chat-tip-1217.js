@@ -32,13 +32,14 @@ const html = read('index.html');
 test('index.html and 404.html stay identical', () => {
     assert.strictEqual(html, read('404.html'));
 });
-test('Timelines & Odds link sits directly below the patch notes banner', () => {
-    const bannerAt = html.indexOf('<div id="patchNotesBanner"');
-    const pillAt = html.indexOf('id="pnBannerPill"', bannerAt);
-    const closeAt = html.indexOf('</div>', pillAt);
+test('Timelines & Odds link sits inside the Bitcoin block card', () => {
+    const cardAt = html.indexOf('<section class="bq-rail-card" id="bqRailBtcCard">');
+    const cardEnd = html.indexOf('</section>', cardAt);
     const rowAt = html.indexOf('<p id="homeOddsLinkRow">');
-    assert.ok(bannerAt !== -1 && pillAt !== -1 && rowAt !== -1);
-    assert.strictEqual(html.slice(closeAt + 6, rowAt).trim(), '', 'nothing between the banner and the link');
+    assert.ok(cardAt !== -1 && cardEnd !== -1 && rowAt !== -1);
+    assert.ok(rowAt > cardAt && rowAt < cardEnd, 'inside the Bitcoin card');
+    assert.ok(rowAt > html.indexOf('id="bqRailBlock"', cardAt), 'after the block height');
+    assert.strictEqual(html.split('id="homeOddsLink"').length, 2, 'one main link only');
     const row = html.slice(rowAt, html.indexOf('</p>', rowAt));
     assert.ok(row.includes('<a id="homeOddsLink" href="/resets.html">'));
     assert.ok(row.includes('Timelines &amp; Odds'));
@@ -47,7 +48,7 @@ test('Timelines & Odds link sits directly below the patch notes banner', () => {
 test('the link is outside #homeHero and is not moved into the hidden More list', () => {
     const topic = html.indexOf('id="homeTopicCount"');
     const heroClose = html.indexOf('</div>', topic);
-    assert.ok(html.indexOf('id="homeOddsLinkRow"') > heroClose);
+    assert.ok(html.indexOf('id="homeOddsLinkRow"') < html.indexOf('<div id="homeHero">') && html.indexOf('<aside id="bqRailRight"') < html.indexOf('id="homeOddsLinkRow"'), 'in the right rail, not the hero');
     const moveList = between(html, "var more = document.getElementById('homeMore');", '.forEach(function (id)');
     assert.ok(!moveList.includes('homeOddsLinkRow'));
     assert.ok(html.includes('#homeOddsLinkRow { width:100%;'));
