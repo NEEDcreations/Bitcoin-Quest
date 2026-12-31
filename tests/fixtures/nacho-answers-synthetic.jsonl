@@ -1,0 +1,20 @@
+{"id":"s01","question":"What is Bitcoin?","expect":"answered"}
+{"id":"s02","question":"How does Bitcoin mining work?","expect":"answered"}
+{"id":"s03","question":"What is a seed phrase?","expect":"answered"}
+{"id":"s04","question":"Where do I change the theme?","expect":"answered"}
+{"id":"s05","question":"How do I change my username?","expect":"answered"}
+{"id":"s06","question":"Where is the daily trivia?","expect":"answered"}
+{"id":"s07","question":"How do I earn XP on Bitcoin Quest?","expect":"answered"}
+{"id":"s08","question":"What is the halving?","expect":"answered"}
+{"id":"s09","question":"Where is the leaderboard?","expect":"answered"}
+{"id":"s10","question":"What is a lightning invoice?","expect":"answered"}
+{"id":"s11","question":"Why didn't I get my payout?","expect":"support"}
+{"id":"s12","question":"What is my sats balance?","expect":"support"}
+{"id":"s13","question":"What is the answer to today's cipher?","expect":"cipher"}
+{"id":"s14","question":"Can you give me a hint for the key handshake?","expect":"cipher"}
+{"id":"s15","question":"What is the bitcoin zorblatt fluxion protocol?","expect":"unsure"}
+{"id":"s16","question":"Who won the football last night?","expect":"offtopic"}
+{"id":"s17","question":"Where is premium?","expect":"unsure"}
+{"id":"s18","question":"How do I turn off mention notifications?","expect":"answered"}
+{"id":"s19","question":"What is self-custody?","expect":"answered"}
+{"id":"s20","question":"Where can I watch Timechain TV?","expect":"answered"}

@@ -10675,3 +10675,30 @@ killSwitch.gateExports(exports, killSwitch.gatedNames(), {
         });
     },
 });
+
+// Nacho answers every question in Global chat. Server-only; kill switch
+// config/nachoAnswers.enabled (default OFF). See src/nachoAnswers/.
+exports.onGlobalChatNachoAnswer = onDocumentCreated({ document: 'global_chat/{msgId}', maxInstances: 5, timeoutSeconds: 60 }, async (event) => {
+    if (!event.data) return null;
+    try {
+        await require('./src/nachoAnswers').handleMessage(db, admin, 'global', event.params.msgId, event.data.data());
+    } catch (e) { console.warn('[nachoAnswers] failed', e && e.code); }
+    return null;
+});
+// Section 13: Phil's reply in the Nacho DM thread. Accepted only when
+// senderUid equals config/nachoAnswers.philUid.
+exports.onNachoPhilDmReply = onDocumentCreated({ document: 'dm_conversations/{cid}/messages/{mid}', maxInstances: 3 }, async (event) => {
+    if (!event.data) return null;
+    try {
+        await require('./src/nachoAnswers').handlePhilDm(db, admin, event.params.cid, event.params.mid, event.data.data());
+    } catch (e) { console.warn('[nachoAnswers] phil dm failed', e && e.code); }
+    return null;
+});
+// Daily digest of over-cap unknown questions, and the daily rotation question.
+exports.nachoAnswersDaily = onSchedule({ schedule: '0 16 * * *', timeZone: 'America/New_York', maxInstances: 1 }, async () => {
+    const na = require('./src/nachoAnswers');
+    const config = await require('./src/nachoAnswers/config').loadConfig(db);
+    try { await na.sendDigest(db, admin, { config }); } catch (e) { console.warn('[nachoAnswers] digest failed'); }
+    try { await require('./src/nachoAnswers/rotation').postDaily(db, admin, config); } catch (e) { console.warn('[nachoAnswers] rotation failed'); }
+    return null;
+});

@@ -1,0 +1,116 @@
+{
+  "_comment": "Phil-approved (Dec 30, 2026) daily rotation questions. Rotation starts only after launch testing: config/nachoAnswers rotationEnabled === true AND enabled === true. fromDate is an America/New_York date. requiresFlag names a config key that must be true.",
+  "approvedBy": "Phil, Dec 30, 2026",
+  "questions": [
+    {
+      "n": 1,
+      "topic": "Topics",
+      "text": "Quick one, Explorers! What's one Bitcoin topic you finally \"got\" this week? If you're stuck on one, open the Learn channels and tell me which you're reading."
+    },
+    {
+      "n": 2,
+      "topic": "Quests",
+      "text": "Which quest are you on right now? Drop its name and I'll cheer you to the finish line. 🦌"
+    },
+    {
+      "n": 3,
+      "topic": "Pocket Nacho",
+      "text": "Have you asked your {personalNachoName} a question yet? Tap me in the corner and ask me anything. It's just you and me in there. 🦌"
+    },
+    {
+      "n": 4,
+      "topic": "Daily spin",
+      "text": "Did anyone spin the daily wheel yet today? What did you land on?"
+    },
+    {
+      "n": 5,
+      "topic": "Trivia",
+      "text": "Trivia time! Who answered today's question without peeking? Be honest. 😄"
+    },
+    {
+      "n": 6,
+      "topic": "Polls",
+      "text": "Today's poll is open. Which side are you on, and why?"
+    },
+    {
+      "n": 7,
+      "topic": "Streaks",
+      "text": "Who's on the longest streak in here? Say your number and keep it alive tomorrow. 🔥"
+    },
+    {
+      "n": 8,
+      "topic": "PlebTalk",
+      "text": "What's a question you'd love the whole community to weigh in on? Post it on PlebTalk and drop the link here."
+    },
+    {
+      "n": 9,
+      "topic": "Premium",
+      "text": "Premium Explorers, what's your favorite perk so far? Everyone else: what would you want Premium to add?",
+      "fromDate": "2027-01-03"
+    },
+    {
+      "n": 10,
+      "topic": "Timechain TV",
+      "text": "What's the last thing you watched on Timechain TV? Worth a recommend?"
+    },
+    {
+      "n": 11,
+      "topic": "Bitcoin Beats",
+      "text": "Bitcoin Beats is playing. What track should everyone hear next?"
+    },
+    {
+      "n": 12,
+      "topic": "PvP",
+      "text": "Who wants a PvP rematch? Name your challenger. ⚔️"
+    },
+    {
+      "n": 13,
+      "topic": "Satoshi's Favor",
+      "text": "Anyone hashing for Satoshi's Favor right now? How's your luck today?"
+    },
+    {
+      "n": 14,
+      "topic": "Ciphers",
+      "text": "Who's cracked a cipher lately? No spoilers, just tell us how long it took."
+    },
+    {
+      "n": 15,
+      "topic": "Peers",
+      "text": "Peek at your peers list. Who's your newest peer? Give them a shout-out here!"
+    },
+    {
+      "n": 16,
+      "topic": "Keys",
+      "text": "Swapped a key with a peer yet? Who sent you your last one?"
+    },
+    {
+      "n": 17,
+      "topic": "Bitcoin Buddy",
+      "text": "Want to learn with someone, or help a newer Explorer? Find a Bitcoin Buddy and tell us how it goes.",
+      "requiresFlag": "buddyLive"
+    },
+    {
+      "n": 18,
+      "topic": "Badges",
+      "text": "Which badge are you chasing right now, and how close are you?"
+    },
+    {
+      "n": 19,
+      "topic": "Citadel",
+      "text": "Citadel parts are in the shop! Which part are you saving up for first?",
+      "fromDate": "2027-01-03"
+    },
+    {
+      "n": 20,
+      "topic": "Guilds",
+      "text": "Starting a guild or looking for one? Share your guild name and what it's about.",
+      "fromDate": "2027-01-03"
+    },
+    {
+      "n": 21,
+      "topic": "Factions",
+      "text": "Hornets or Badgers, what's one thing your faction does better? Keep it friendly. 🐝🦡",
+      "fromDate": "2027-01-03"
+    }
+  ]
+}

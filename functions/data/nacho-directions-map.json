@@ -1,0 +1,4014 @@
+{
+ "_comment": "Generated from Chat/DMs nacho-directions-map.md by functions/scripts/build-nacho-directions-map.js. Edit the .md and regenerate, or edit this JSON; code does not need to change. Links and steps are not yet verified in the live app.",
+ "source": "nacho-directions-map.md",
+ "version": "nacho-directions-map-2026-12-30",
+ "bannedLinks": [
+  "#app/quiz",
+  "#app/trivia",
+  "#app/poll",
+  "#app/flex",
+  "#app/lightning-address",
+  "#app/welcome-tour",
+  "#trivia",
+  "#poll",
+  "#flex",
+  "#lightning-address",
+  "#welcome-tour",
+  "#support",
+  "#app/support"
+ ],
+ "allowedLinks": [
+  "#0_mining__hashing",
+  "#100_sats",
+  "#1_first_principles",
+  "#2__solved_technical_problems",
+  "#analogies",
+  "#app/age-check",
+  "#app/badges",
+  "#app/buddy",
+  "#app/channels",
+  "#app/charity",
+  "#app/ciphers",
+  "#app/citadel",
+  "#app/closet",
+  "#app/community",
+  "#app/donate",
+  "#app/eli5",
+  "#app/exploration-map",
+  "#app/faction",
+  "#app/flashcards",
+  "#app/gifts",
+  "#app/home",
+  "#app/hot-topics",
+  "#app/inventory",
+  "#app/keys",
+  "#app/leaderboard",
+  "#app/mini-nacho",
+  "#app/nook",
+  "#app/notifications",
+  "#app/partnership",
+  "#app/patch-notes",
+  "#app/peers",
+  "#app/predictions",
+  "#app/prefs",
+  "#app/profile-picture",
+  "#app/proof-of-walk",
+  "#app/quiz-me",
+  "#app/raffle",
+  "#app/raid",
+  "#app/random",
+  "#app/referral",
+  "#app/resets",
+  "#app/sats-vs-bits",
+  "#app/say-hi",
+  "#app/scholar",
+  "#app/security",
+  "#app/settings",
+  "#app/shortcuts",
+  "#app/signal",
+  "#app/signin",
+  "#app/story",
+  "#app/streak-freeze",
+  "#app/tctv-watch",
+  "#app/tickets",
+  "#app/tips",
+  "#app/wheel",
+  "#app/xp",
+  "#apps-tools",
+  "#art-inspiration",
+  "#articles-threads",
+  "#austrian_school_of_economics",
+  "#bip119",
+  "#bitcoin-beats",
+  "#bitcoin_exam",
+  "#bitcoin_vs_real_estate",
+  "#bitvm",
+  "#block_time-block-size",
+  "#blockchain-timechain",
+  "#books",
+  "#burn_bitcoin",
+  "#byzantine_generals__problem",
+  "#charts",
+  "#chat",
+  "#chaumian-mints",
+  "#chaumian_e-cash_and_blind_signatures",
+  "#coin_mixing_coinjoin_coin_control_utxo",
+  "#consensus",
+  "#core-source-code",
+  "#cryptography",
+  "#ctv-covenants",
+  "#curriculum",
+  "#cyles",
+  "#daily-quiz",
+  "#dashboard",
+  "#decentralized",
+  "#derivation_path",
+  "#developers",
+  "#difficulty-adjustment",
+  "#discrete_log_contracts__dlcs",
+  "#dms",
+  "#dollar-bitcoin_milkshake_theory",
+  "#dominant",
+  "#dust",
+  "#elevator_pitches",
+  "#energy",
+  "#environment___energy",
+  "#evidence-against-alts",
+  "#extension-blocks",
+  "#faith___religion",
+  "#faq",
+  "#faq-glossary",
+  "#favor",
+  "#fedi-ark",
+  "#fedimints",
+  "#feedback_loops",
+  "#first-purchase",
+  "#forum",
+  "#free_and_open_source_software__foss",
+  "#fun-facts",
+  "#game_theory",
+  "#games",
+  "#geopolitics___macroeconomics",
+  "#giga-chad",
+  "#governance",
+  "#graphics",
+  "#ham_radio",
+  "#hardware",
+  "#health",
+  "#history",
+  "#human_rights__social_justice_and_freedo",
+  "#improved_incentive_structure",
+  "#informational-sites",
+  "#international",
+  "#investment-strategy",
+  "#irl-sync",
+  "#jobs-earn",
+  "#laws_of_thermodynamics",
+  "#layer-2-lightning",
+  "#layer-3-sidechains",
+  "#learning-quests",
+  "#lightning",
+  "#lightning_node",
+  "#lindy_effect",
+  "#market_cap",
+  "#marketplace",
+  "#math",
+  "#mathematics",
+  "#maximalism",
+  "#meetup-builder",
+  "#memes-funny",
+  "#mev",
+  "#mining",
+  "#misconceptions-fud",
+  "#money",
+  "#movies-tv",
+  "#music",
+  "#nacho",
+  "#network_effects",
+  "#news-adoption",
+  "#nodes",
+  "#nostr",
+  "#one-stop-shop",
+  "#op-codes",
+  "#open_source",
+  "#oracle",
+  "#orange-pilling",
+  "#ordinals",
+  "#ordinals__nfts_on_bitcoin__and_block_spa",
+  "#organic",
+  "#peace_and_anti-war",
+  "#peaceful",
+  "#philosophy",
+  "#podcasts",
+  "#poems-stories",
+  "#politics",
+  "#pow-vs-pos",
+  "#predictions",
+  "#privacy-nonkyc",
+  "#problems-of-money",
+  "#programmable",
+  "#projects-diy",
+  "#proof-of-play",
+  "#public_key_vs_private_key",
+  "#pvp",
+  "#quests",
+  "#rbf",
+  "#referral-links",
+  "#regulation",
+  "#research-theses",
+  "#risks__threats__attack_vectors__weaknes",
+  "#rollups",
+  "#satoshi-nakamoto",
+  "#sats",
+  "#sats__or__bits",
+  "#scalability",
+  "#scarce",
+  "#secure",
+  "#self-custody",
+  "#sidechains",
+  "#simplified_payment_verification__spv",
+  "#smart-contracts",
+  "#social-media",
+  "#soft_vs_hard_forks",
+  "#softwar",
+  "#stablecoins",
+  "#stratum_v2",
+  "#submarine_swap",
+  "#supranational",
+  "#swag-merch",
+  "#swaps",
+  "#ta_tips",
+  "#tail_emission",
+  "#taproot",
+  "#taro",
+  "#the_future",
+  "#time",
+  "#time_preference",
+  "#timechain-tv",
+  "#toxicity",
+  "#trails",
+  "#transaction_fees",
+  "#unpopular_opinions",
+  "#use-cases",
+  "#utxos",
+  "#vbyte",
+  "#videos",
+  "#web5",
+  "#whitepaper"
+ ],
+ "supportLine": "I can't see accounts, but Support can help. Email info.603btc@gmail.com with your username.",
+ "fallback": {
+  "link": "#faq",
+  "label": "FAQ",
+  "stepsPhone": [
+   "Open Home, scroll down and open FAQ."
+  ],
+  "stepsDesktop": [
+   "Open Home, scroll down and open FAQ."
+  ]
+ },
+ "learnFallback": {
+  "link": "#app/channels",
+  "label": "Learn channels",
+  "stepsPhone": [
+   "Tap Learn at the bottom, then Browse all topics.",
+   "Open a category, then choose a topic."
+  ],
+  "stepsDesktop": [
+   "On Home, click Browse topics.",
+   "Open a category, then choose a topic."
+  ]
+ },
+ "entries": [
+  {
+   "id": "home",
+   "title": "Home",
+   "section": "Learn",
+   "answer": "The starting page for learning, daily activities and apps.",
+   "link": "#app/home",
+   "stepsPhone": [
+    "Tap Home at the bottom, or tap the Bitcoin Quest logo."
+   ],
+   "stepsDesktop": [
+    "Click the Bitcoin Quest logo."
+   ],
+   "keywords": [
+    "home"
+   ]
+  },
+  {
+   "id": "search-topics-and-apps",
+   "title": "Search topics and apps",
+   "section": "Learn",
+   "answer": "Finds Bitcoin topics and features by name.",
+   "link": null,
+   "stepsPhone": [
+    "Tap the 🔍 Search button at the top, then type what you're looking for."
+   ],
+   "stepsDesktop": [
+    "Use Search all topics... at the top of the left sidebar, or the 🔍 Search Archive button."
+   ],
+   "noLink": true,
+   "keywords": [
+    "search topics and apps"
+   ]
+  },
+  {
+   "id": "start-here-one-stop-shop",
+   "title": "Start here: One-Stop Shop",
+   "section": "Learn",
+   "answer": "A beginner starting point for learning about Bitcoin.",
+   "link": "#one-stop-shop",
+   "stepsPhone": [
+    "Tap Learn at the bottom → Brand new to Bitcoin."
+   ],
+   "stepsDesktop": [
+    "On Home, click Learn → Brand new to Bitcoin."
+   ],
+   "keywords": [
+    "start here: one-stop shop"
+   ]
+  },
+  {
+   "id": "learn-channels",
+   "title": "Learn channels",
+   "section": "Learn",
+   "answer": "Free reading and videos organized into Bitcoin topics. The full list of channel links is below.",
+   "link": "#app/channels",
+   "stepsPhone": [
+    "Tap Learn at the bottom → Browse all topics, or tap ☰ Topics at the top. Open a category, then choose a topic."
+   ],
+   "stepsDesktop": [
+    "On Home, click Browse topics under LEARN · CONTINUE, or use the left sidebar. Open a category, then choose a topic."
+   ],
+   "keywords": [
+    "learn channels"
+   ]
+  },
+  {
+   "id": "saved-topics-and-bookmarks",
+   "title": "Saved topics and bookmarks",
+   "section": "Learn",
+   "answer": "Keeps topics and messages you want to come back to.",
+   "link": null,
+   "stepsPhone": [
+    "Open a topic and tap ☆ Save at the top, or tap the 🔖 bookmark icon under a message. Find them later under ☰ Topics → Your Saved Topics."
+   ],
+   "stepsDesktop": [
+    "Open a topic and click ☆ Save at the top, or click the 🔖 bookmark icon under a message. Find them later in the left sidebar under Your Saved Topics."
+   ],
+   "noLink": true,
+   "keywords": [
+    "saved topics and bookmarks"
+   ]
+  },
+  {
+   "id": "learning-quests",
+   "title": "Learning Quests",
+   "section": "Learn",
+   "answer": "Short lesson slideshows that end with a quiz.",
+   "link": "#learning-quests",
+   "stepsPhone": [
+    "Tap Learn at the bottom → Quests → Learning Quests. Pick a lesson."
+   ],
+   "stepsDesktop": [
+    "On Home, click Learn → Quests → Learning Quests. Pick a lesson."
+   ],
+   "keywords": [
+    "learning quests"
+   ]
+  },
+  {
+   "id": "nacho-s-trails",
+   "title": "Nacho's Trails",
+   "section": "Learn",
+   "answer": "Guided learning paths through Meadow, Mountain and Summit.",
+   "link": "#trails",
+   "stepsPhone": [
+    "Tap Learn at the bottom → Quests → Nacho's Trails. Pick a trail, read its topics, then take the exam."
+   ],
+   "stepsDesktop": [
+    "On Home, click Learn → Quests → Nacho's Trails. Pick a trail, read its topics, then take the exam."
+   ],
+   "keywords": [
+    "trails",
+    "nacho's trails"
+   ]
+  },
+  {
+   "id": "your-first-bitcoin-purchase",
+   "title": "Your First Bitcoin Purchase",
+   "section": "Learn",
+   "answer": "An educational guide to buying Bitcoin. It is not financial advice.",
+   "link": "#first-purchase",
+   "stepsPhone": [
+    "Tap Learn at the bottom → First Bitcoin purchase."
+   ],
+   "stepsDesktop": [
+    "On Home, click Learn → First Bitcoin purchase."
+   ],
+   "kidsAvoid": true,
+   "keywords": [
+    "first bitcoin purchase"
+   ]
+  },
+  {
+   "id": "random-channel-art-graphic-or-meme",
+   "title": "Random channel, art, graphic or meme",
+   "section": "Learn",
+   "answer": "Opens a surprise topic or piece of content.",
+   "link": "#app/random",
+   "stepsPhone": [
+    "Tap ☰ Topics at the top → Random, then choose Channel, Art, Graphic or Meme."
+   ],
+   "stepsDesktop": [
+    "In the left sidebar, open Random, then choose Channel, Art, Graphic or Meme."
+   ],
+   "keywords": [
+    "random channel, art, graphic or meme"
+   ]
+  },
+  {
+   "id": "explore-today-s-channel",
+   "title": "Explore today's channel",
+   "section": "Learn",
+   "answer": "Offers one topic to read for a minute each day.",
+   "link": null,
+   "stepsPhone": [
+    "Open Home and find Today under HUB. Open Explore."
+   ],
+   "stepsDesktop": [
+    "Open Home and find Today under HUB. Open Explore."
+   ],
+   "noLink": true,
+   "keywords": [
+    "explore today's channel"
+   ]
+  },
+  {
+   "id": "exploration-map",
+   "title": "Exploration Map",
+   "section": "Learn",
+   "answer": "Shows which learning topics you have visited.",
+   "link": "#app/exploration-map",
+   "stepsPhone": [
+    "Open Home and scroll down to Exploration Map."
+   ],
+   "stepsDesktop": [
+    "Open Home and scroll down to Exploration Map."
+   ],
+   "keywords": [
+    "exploration map"
+   ]
+  },
+  {
+   "id": "quest-hub-and-daily-quests",
+   "title": "Quest Hub and daily quests",
+   "section": "Daily quests and rewards",
+   "answer": "Collects today's questions and activities.",
+   "link": "#quests",
+   "stepsPhone": [
+    "Tap Learn at the bottom → Quests → Daily Quests. This takes you to Today on Home."
+   ],
+   "stepsDesktop": [
+    "On Home, click Learn → Quests → Daily Quests. This takes you to Today on Home."
+   ],
+   "keywords": [
+    "quest hub",
+    "daily quests",
+    "quests",
+    "quest hub and daily quests"
+   ]
+  },
+  {
+   "id": "daily-quiz",
+   "title": "Daily Quiz",
+   "section": "Daily quests and rewards",
+   "answer": "Today's short Bitcoin quiz.",
+   "link": "#daily-quiz",
+   "stepsPhone": [
+    "Open Home and find Today under HUB. Open Daily Trifecta → Quiz."
+   ],
+   "stepsDesktop": [
+    "Open Home and find Today under HUB. Open Daily Trifecta → Quiz."
+   ],
+   "keywords": [
+    "daily quiz",
+    "quiz"
+   ]
+  },
+  {
+   "id": "daily-trivia",
+   "title": "Daily Trivia",
+   "section": "Daily quests and rewards",
+   "answer": "One new Bitcoin trivia question each day.",
+   "link": "#daily-quiz",
+   "stepsPhone": [
+    "Open Home and find Today under HUB. Open Daily Trifecta → Trivia, then choose an answer."
+   ],
+   "stepsDesktop": [
+    "Open Home and find Today under HUB. Open Daily Trifecta → Trivia, then choose an answer."
+   ],
+   "replacedLink": "#trivia",
+   "keywords": [
+    "daily trivia",
+    "trivia"
+   ]
+  },
+  {
+   "id": "daily-poll",
+   "title": "Daily Poll",
+   "section": "Daily quests and rewards",
+   "answer": "A daily vote on a question for the community.",
+   "link": "#daily-quiz",
+   "stepsPhone": [
+    "Open Home and find Today under HUB. Open Daily Trifecta → Poll, then choose your answer."
+   ],
+   "stepsDesktop": [
+    "Open Home and find Today under HUB. Open Daily Trifecta → Poll, then choose your answer."
+   ],
+   "replacedLink": "#poll",
+   "keywords": [
+    "daily poll",
+    "poll"
+   ]
+  },
+  {
+   "id": "flex",
+   "title": "Flex",
+   "section": "Daily quests and rewards",
+   "answer": "Small daily habits that earn XP.",
+   "link": "#daily-quiz",
+   "stepsPhone": [
+    "Open Home and find Today under HUB. Open Flex and choose a habit."
+   ],
+   "stepsDesktop": [
+    "Open Home and find Today under HUB. Open Flex and choose a habit."
+   ],
+   "replacedLink": "#flex",
+   "keywords": [
+    "flex"
+   ]
+  },
+  {
+   "id": "daily-spin",
+   "title": "Daily Spin",
+   "section": "Daily quests and rewards",
+   "answer": "A free daily spin of the wheel for tickets, XP or a gift.",
+   "link": "#app/wheel",
+   "stepsPhone": [
+    "Open Home and find Today under HUB. Open Daily Spin."
+   ],
+   "stepsDesktop": [
+    "Open Home and find Today under HUB. Open Daily Spin."
+   ],
+   "keywords": [
+    "daily spin",
+    "spin the wheel",
+    "spin wheel"
+   ]
+  },
+  {
+   "id": "gifts",
+   "title": "Gifts",
+   "section": "Daily quests and rewards",
+   "answer": "Surprises from the daily spin that can contain keys, ciphers, tickets or XP.",
+   "link": "#app/gifts",
+   "stepsPhone": [
+    "Tap Settings at the bottom → Acct → Peers / Gifts. Open a gift when it appears after your spin; gifts open right away."
+   ],
+   "stepsDesktop": [
+    "On Home, click ⚙️ your username - Settings → Acct → Peers / Gifts. Open a gift when it appears after your spin; gifts open right away."
+   ],
+   "keywords": [
+    "gift",
+    "gifts"
+   ]
+  },
+  {
+   "id": "streaks",
+   "title": "Streaks",
+   "section": "Daily quests and rewards",
+   "answer": "Counts the days you keep coming back to learn.",
+   "link": null,
+   "stepsPhone": [
+    "Tap Settings at the bottom → Stats/Nacho/Tix → Your Stats → Current Streak."
+   ],
+   "stepsDesktop": [
+    "On Home, click ⚙️ your username - Settings → Stats/Nacho/Tix → Your Stats → Current Streak."
+   ],
+   "noLink": true,
+   "keywords": [
+    "streak",
+    "streaks"
+   ]
+  },
+  {
+   "id": "streak-freezes",
+   "title": "Streak freezes",
+   "section": "Daily quests and rewards",
+   "answer": "Protects your visit streak if you miss a day.",
+   "link": "#app/streak-freeze",
+   "stepsPhone": [
+    "Tap Settings at the bottom → Stats/Nacho/Tix → Buy Streak Freezes."
+   ],
+   "stepsDesktop": [
+    "On Home, click ⚙️ your username - Settings → Stats/Nacho/Tix → Buy Streak Freezes."
+   ],
+   "keywords": [
+    "streak freezes"
+   ]
+  },
+  {
+   "id": "badges-and-progress",
+   "title": "Badges and progress",
+   "section": "Daily quests and rewards",
+   "answer": "Marks things you have done and shows how close you are to more badges.",
+   "link": "#app/badges",
+   "stepsPhone": [
+    "Tap Explore Apps at the bottom, then Badges under TOOLS."
+   ],
+   "stepsDesktop": [
+    "Open Home and click ⚙️ your username - Settings → Stats/Nacho/Tix → Badges & Progress."
+   ],
+   "keywords": [
+    "badge",
+    "badges",
+    "badges and progress"
+   ]
+  },
+  {
+   "id": "xp-and-ranks",
+   "title": "XP and ranks",
+   "section": "Daily quests and rewards",
+   "answer": "XP measures your learning progress, and your rank is based on your total XP.",
+   "link": "#app/xp",
+   "stepsPhone": [
+    "Tap Settings at the bottom → Sats → How to Earn XP."
+   ],
+   "stepsDesktop": [
+    "On Home, click ⚙️ your username - Settings → Sats → How to Earn XP."
+   ],
+   "keywords": [
+    "earn xp",
+    "rank",
+    "ranks",
+    "level up",
+    "xp and ranks"
+   ]
+  },
+  {
+   "id": "orangetix-orange-tickets",
+   "title": "OrangeTix (Orange Tickets)",
+   "section": "Daily quests and rewards",
+   "answer": "In-app tickets you earn by learning and playing, then spend in Nacho's Nook.",
+   "link": "#app/tickets",
+   "stepsPhone": [
+    "Tap Settings at the bottom → Stats/Nacho/Tix → Orange Tickets & Referrals."
+   ],
+   "stepsDesktop": [
+    "On Home, click ⚙️ your username - Settings → Stats/Nacho/Tix → Orange Tickets & Referrals."
+   ],
+   "keywords": [
+    "orangetix",
+    "orange tickets",
+    "orange ticket"
+   ]
+  },
+  {
+   "id": "inventory",
+   "title": "Inventory",
+   "section": "Daily quests and rewards",
+   "answer": "Holds your keys, ciphers and other items.",
+   "link": "#app/inventory",
+   "stepsPhone": [
+    "Tap the 🎒 Inventory button at the top."
+   ],
+   "stepsDesktop": [
+    "Click the 🎒 Inventory button at the top of the left sidebar."
+   ],
+   "keywords": [
+    "inventory"
+   ]
+  },
+  {
+   "id": "nacho-s-nook-shop",
+   "title": "Nacho's Nook shop",
+   "section": "Daily quests and rewards",
+   "answer": "A shop where you spend Orange Tickets on items such as hint tokens, Double XP and streak freezes.",
+   "link": "#app/nook",
+   "stepsPhone": [
+    "Tap 🔍 Search at the top, type Nacho's Nook, and open that result."
+   ],
+   "stepsDesktop": [
+    "Search for Nacho's Nook in Search all topics... and open that result."
+   ],
+   "keywords": [
+    "nook",
+    "nacho's nook shop"
+   ]
+  },
+  {
+   "id": "scholar-certifications",
+   "title": "Scholar certifications",
+   "section": "Daily quests and rewards",
+   "answer": "Timed exams for Bitcoin Scholar and Bitcoin Protocol Expert, with certificates for passing.",
+   "link": "#app/scholar",
+   "stepsPhone": [
+    "Tap Settings at the bottom → Scholar. Choose Start Scholar Exam or Start Technical Exam."
+   ],
+   "stepsDesktop": [
+    "On Home, click ⚙️ your username - Settings → Scholar. Choose Start Scholar Exam or Start Technical Exam."
+   ],
+   "keywords": [
+    "scholar",
+    "certification",
+    "certificate",
+    "scholar certifications"
+   ]
+  },
+  {
+   "id": "flashcards",
+   "title": "Flashcards",
+   "section": "Daily quests and rewards",
+   "answer": "Study cards for Bitcoin topics.",
+   "link": "#app/flashcards",
+   "stepsPhone": [
+    "Tap Settings at the bottom → Scholar → Study Flashcards."
+   ],
+   "stepsDesktop": [
+    "On Home, click ⚙️ your username - Settings → Scholar → Study Flashcards."
+   ],
+   "keywords": [
+    "flashcards"
+   ]
+  },
+  {
+   "id": "the-weekly-signal",
+   "title": "The Weekly Signal",
+   "section": "Daily quests and rewards",
+   "answer": "A newsletter and archive of curated Bitcoin reading.",
+   "link": "#app/signal",
+   "stepsPhone": [
+    "Tap Settings at the bottom → Scholar → The Weekly Signal."
+   ],
+   "stepsDesktop": [
+    "On Home, click ⚙️ your username - Settings → Scholar → The Weekly Signal."
+   ],
+   "keywords": [
+    "weekly signal"
+   ]
+  },
+  {
+   "id": "satoshi-s-favor",
+   "title": "Satoshi's Favor",
+   "section": "Daily quests and rewards",
+   "answer": "A community game in which players add points together and then hash during an active round.",
+   "link": "#favor",
+   "stepsPhone": [
+    "Open Home and find Satoshi's Favor under HUB. Open Earn Favor."
+   ],
+   "stepsDesktop": [
+    "Open Home and find Satoshi's Favor under HUB. Open Earn Favor."
+   ],
+   "keywords": [
+    "satoshi s favor",
+    "satoshi's favor",
+    "favor"
+   ]
+  },
+  {
+   "id": "factions",
+   "title": "Factions",
+   "section": "Daily quests and rewards",
+   "answer": "Choose a team, Cyber Hornets or Honey Badgers. The choice is permanent.",
+   "link": "#app/faction",
+   "stepsPhone": [
+    "Tap Settings at the bottom → Acct → Faction."
+   ],
+   "stepsDesktop": [
+    "On Home, click ⚙️ your username - Settings → Acct → Faction."
+   ],
+   "keywords": [
+    "faction",
+    "join a faction",
+    "factions"
+   ]
+  },
+  {
+   "id": "raid-boss",
+   "title": "Raid Boss",
+   "section": "Daily quests and rewards",
+   "answer": "A community game where players work together against a boss by earning badges and doing activities.",
+   "link": "#app/raid",
+   "stepsPhone": [
+    "Open Home and find Today under HUB. Open More quests → Raid."
+   ],
+   "stepsDesktop": [
+    "Open Home and find Today under HUB. Open More quests → Raid."
+   ],
+   "keywords": [
+    "raid boss",
+    "raid"
+   ]
+  },
+  {
+   "id": "charity",
+   "title": "Charity",
+   "section": "Daily quests and rewards",
+   "answer": "Lets players donate XP to charity.",
+   "link": "#app/charity",
+   "stepsPhone": [
+    "Open Home and find Today under HUB. Open More quests → Charity."
+   ],
+   "stepsDesktop": [
+    "Open Home and find Today under HUB. Open More quests → Charity."
+   ],
+   "keywords": [
+    "charity"
+   ]
+  },
+  {
+   "id": "orange-ticket-raffle",
+   "title": "Orange Ticket raffle",
+   "section": "Daily quests and rewards",
+   "answer": "Uses Orange Tickets as raffle entries.",
+   "link": "#app/raffle",
+   "stepsPhone": [
+    "Open the #app/raffle link to go to Nacho's Nook."
+   ],
+   "stepsDesktop": [
+    "Open the #app/raffle link to go to Nacho's Nook."
+   ],
+   "kidsAvoid": true,
+   "keywords": [
+    "orange ticket raffle"
+   ]
+  },
+  {
+   "id": "invite-friends",
+   "title": "Invite friends",
+   "section": "Daily quests and rewards",
+   "answer": "Share your own link so friends can join Bitcoin Quest.",
+   "link": "#app/referral",
+   "stepsPhone": [
+    "Open Home → INVITES, then use Copy on the invite card."
+   ],
+   "stepsDesktop": [
+    "Open Home → INVITES, then use Copy on the invite card."
+   ],
+   "keywords": [
+    "invite friends"
+   ]
+  },
+  {
+   "id": "leaderboard",
+   "title": "Leaderboard",
+   "section": "Games and rankings",
+   "answer": "Shows how players rank, including all-time, weekly and monthly lists.",
+   "link": "#app/leaderboard",
+   "stepsPhone": [
+    "Tap Explore Apps at the bottom, then Leaderboard under TOOLS."
+   ],
+   "stepsDesktop": [
+    "Click the ⋯ More tools button at the bottom right, then the 🏆 Leaderboard button."
+   ],
+   "keywords": [
+    "leaderboard",
+    "rankings"
+   ]
+  },
+  {
+   "id": "proof-of-play",
+   "title": "Proof of Play",
+   "section": "Games and rankings",
+   "answer": "An arcade with Bitcoin games.",
+   "link": "#proof-of-play",
+   "stepsPhone": [
+    "Tap Explore Apps at the bottom → Proof of Play. Choose Arcade or another game tab."
+   ],
+   "stepsDesktop": [
+    "On Home, click Explore Apps → Proof of Play. Choose Arcade or another game tab."
+   ],
+   "keywords": [
+    "proof of play",
+    "arcade"
+   ]
+  },
+  {
+   "id": "pvp-trivia-battles",
+   "title": "PvP trivia battles",
+   "section": "Games and rankings",
+   "answer": "A live Bitcoin trivia duel between two players.",
+   "link": "#pvp",
+   "stepsPhone": [
+    "Tap Explore Apps at the bottom → Proof of Play → PVP → Enter the Arena."
+   ],
+   "stepsDesktop": [
+    "On Home, click Explore Apps → Proof of Play → PVP → Enter the Arena."
+   ],
+   "keywords": [
+    "pvp",
+    "pvp trivia battles"
+   ]
+  },
+  {
+   "id": "predict-price",
+   "title": "Predict Price",
+   "section": "Games and rankings",
+   "answer": "A game where you guess whether Bitcoin's price will go up or down. It is not financial advice.",
+   "link": "#app/predictions",
+   "stepsPhone": [
+    "Open Home and find Today under HUB. Open Predict Price."
+   ],
+   "stepsDesktop": [
+    "Open Home and find Today under HUB. Open Predict Price."
+   ],
+   "kidsAvoid": true,
+   "keywords": [
+    "predict price"
+   ]
+  },
+  {
+   "id": "timechain-tv",
+   "title": "Timechain TV",
+   "section": "Media",
+   "answer": "Plays curated Bitcoin videos across many channels.",
+   "link": "#timechain-tv",
+   "stepsPhone": [
+    "Tap Explore Apps at the bottom → Timechain TV."
+   ],
+   "stepsDesktop": [
+    "On Home, click Explore Apps → Timechain TV."
+   ],
+   "keywords": [
+    "timechain tv",
+    "tctv"
+   ]
+  },
+  {
+   "id": "daily-timechain-tv-watch-task",
+   "title": "Daily Timechain TV watch task",
+   "section": "Media",
+   "answer": "A daily task for watching 10 minutes of Timechain TV.",
+   "link": "#app/tctv-watch",
+   "stepsPhone": [
+    "Open Home and find Today under HUB. Open Watch TV."
+   ],
+   "stepsDesktop": [
+    "Open Home and find Today under HUB. Open Watch TV."
+   ],
+   "keywords": [
+    "daily timechain tv watch task"
+   ]
+  },
+  {
+   "id": "bitcoin-beats",
+   "title": "Bitcoin Beats",
+   "section": "Media",
+   "answer": "A music corner where you can listen to, upload and share songs.",
+   "link": "#bitcoin-beats",
+   "stepsPhone": [
+    "Tap Explore Apps at the bottom → Bitcoin Beats. Use Discover, Library, Artists, Upload, Live or Pump It!"
+   ],
+   "stepsDesktop": [
+    "On Home, click Explore Apps → Bitcoin Beats. Use Discover, Library, Artists, Upload, Live or Pump It!"
+   ],
+   "keywords": [
+    "bitcoin beats",
+    "beats"
+   ]
+  },
+  {
+   "id": "hot-topics",
+   "title": "Hot Topics",
+   "section": "Media",
+   "answer": "A list of recent Bitcoin topics and news.",
+   "link": "#app/hot-topics",
+   "stepsPhone": [
+    "Tap ☰ Topics at the top, then find Hot Topics."
+   ],
+   "stepsDesktop": [
+    "Scroll the left sidebar to Hot Topics."
+   ],
+   "keywords": [
+    "hot topics"
+   ]
+  },
+  {
+   "id": "bitcoin-metrics",
+   "title": "Bitcoin Metrics",
+   "section": "Media",
+   "answer": "Shows Bitcoin network information such as the mempool, fees and hashrate.",
+   "link": "#dashboard",
+   "stepsPhone": [
+    "Tap Explore Apps at the bottom, then Metrics under TOOLS."
+   ],
+   "stepsDesktop": [
+    "Click the ⋯ More tools button at the bottom right, then 📊 Bitcoin Metrics."
+   ],
+   "keywords": [
+    "bitcoin metrics"
+   ]
+  },
+  {
+   "id": "ai-tools",
+   "title": "AI Tools",
+   "section": "Media",
+   "answer": "Opens the app's AI tools panel.",
+   "link": null,
+   "stepsPhone": [
+    "Tap Explore Apps at the bottom, then AI Tools under TOOLS."
+   ],
+   "stepsDesktop": [
+    "Click the ⋯ More tools button at the bottom right, then 🤖 AI Tools."
+   ],
+   "noLink": true,
+   "keywords": [
+    "ai tools"
+   ]
+  },
+  {
+   "id": "global-chat",
+   "title": "Global Chat",
+   "section": "Community",
+   "answer": "The live chat room where Explorers talk together.",
+   "link": "#chat",
+   "stepsPhone": [
+    "Tap Chat at the bottom → Global. Type in Say something... and tap Send."
+   ],
+   "stepsDesktop": [
+    "Click the 💬 Global Chat button at the bottom right → Global. On a wide Home screen, click Chat under Go to on the left."
+   ],
+   "keywords": [
+    "global chat"
+   ]
+  },
+  {
+   "id": "say-hi-to-the-community",
+   "title": "Say hi to the community",
+   "section": "Community",
+   "answer": "Starts a friendly first message of the day in Global Chat.",
+   "link": "#app/say-hi",
+   "stepsPhone": [
+    "Open Home and find Today under HUB. Open Say hi!, then send a message in Global Chat."
+   ],
+   "stepsDesktop": [
+    "Open Home and find Today under HUB. Open Say hi!, then send a message in Global Chat."
+   ],
+   "keywords": [
+    "say hi to the community"
+   ]
+  },
+  {
+   "id": "chat-ggs-and-rules",
+   "title": "Chat GGs and Rules",
+   "section": "Community",
+   "answer": "Shows community cheers and the rules for chatting.",
+   "link": "#chat",
+   "stepsPhone": [
+    "Tap Chat at the bottom → GGs or Rules."
+   ],
+   "stepsDesktop": [
+    "Open Chat → GGs or Rules."
+   ],
+   "keywords": [
+    "chat ggs and rules"
+   ]
+  },
+  {
+   "id": "sats-vs-bits",
+   "title": "Sats vs Bits",
+   "section": "Community",
+   "answer": "A live vote in chat about what to call Bitcoin's smallest unit.",
+   "link": "#app/sats-vs-bits",
+   "stepsPhone": [
+    "Tap Chat at the bottom → Global → ⚡ SATS vs BITS — VOTE."
+   ],
+   "stepsDesktop": [
+    "Open Chat → Global → ⚡ SATS vs BITS — VOTE."
+   ],
+   "keywords": [
+    "sats vs bits"
+   ]
+  },
+  {
+   "id": "direct-messages",
+   "title": "Direct messages",
+   "section": "Community",
+   "answer": "Private conversations between two signed-in players.",
+   "link": "#dms",
+   "stepsPhone": [
+    "Tap Chat at the bottom → DMs → Start DM, then search for the player's username."
+   ],
+   "stepsDesktop": [
+    "Open Chat → DMs → Start DM, then search for the player's username."
+   ],
+   "keywords": [
+    "direct message",
+    "direct messages",
+    "dm",
+    "dms"
+   ]
+  },
+  {
+   "id": "profiles",
+   "title": "Profiles",
+   "section": "Community",
+   "answer": "Shows another Explorer's public profile, progress and badges.",
+   "link": null,
+   "stepsPhone": [
+    "Open Chat and tap the player's username."
+   ],
+   "stepsDesktop": [
+    "Open Chat and tap the player's username."
+   ],
+   "noLink": true,
+   "keywords": [
+    "profile",
+    "profiles"
+   ]
+  },
+  {
+   "id": "block-or-report-a-player",
+   "title": "Block or report a player",
+   "section": "Community",
+   "answer": "Blocks another player or reports them when something is wrong.",
+   "link": null,
+   "stepsPhone": [
+    "Open the player's profile and tap 🚫 Block or 🚩 Report."
+   ],
+   "stepsDesktop": [
+    "Open the player's profile and tap 🚫 Block or 🚩 Report."
+   ],
+   "noLink": true,
+   "keywords": [
+    "block",
+    "report",
+    "block or report a player"
+   ]
+  },
+  {
+   "id": "peers",
+   "title": "Peers",
+   "section": "Community",
+   "answer": "Connects you with other Explorers so you can send each other keys.",
+   "link": "#app/peers",
+   "stepsPhone": [
+    "Tap the player's username → 🧡 Add Peer. To see your peers, open Settings → Acct → Peers / Gifts."
+   ],
+   "stepsDesktop": [
+    "Click the player's username → 🧡 Add Peer. To see your peers, open ⚙️ your username - Settings on Home → Acct → Peers / Gifts."
+   ],
+   "keywords": [
+    "peers",
+    "add peer"
+   ]
+  },
+  {
+   "id": "keys",
+   "title": "Keys",
+   "section": "Community",
+   "answer": "Items that open a locked cipher with the same label. You can send keys to your peers.",
+   "link": "#app/keys",
+   "stepsPhone": [
+    "Open your peer's profile → 🧡 Peers/Keys, then choose a key."
+   ],
+   "stepsDesktop": [
+    "Open your peer's profile → 🧡 Peers/Keys, then choose a key."
+   ],
+   "keywords": [
+    "cipher keys",
+    "send a key",
+    "keys"
+   ]
+  },
+  {
+   "id": "locked-ciphers",
+   "title": "Locked ciphers",
+   "section": "Community",
+   "answer": "Locked puzzles in your Inventory. A key with the same label opens the matching cipher.",
+   "link": "#app/ciphers",
+   "stepsPhone": [
+    "Tap 🎒 Inventory at the top → Ciphers & Keys. Use Open on a cipher when you have its matching key."
+   ],
+   "stepsDesktop": [
+    "Click 🎒 Inventory at the top of the left sidebar → Ciphers & Keys. Use Open on a cipher when you have its matching key."
+   ],
+   "keywords": [
+    "locked cipher",
+    "locked ciphers"
+   ]
+  },
+  {
+   "id": "partnership-levels",
+   "title": "Partnership levels",
+   "section": "Community",
+   "answer": "Shows how your partnership with a peer grows when ciphers are opened with keys shared between you.",
+   "link": "#app/partnership",
+   "stepsPhone": [
+    "Tap Settings at the bottom → Acct → Peers / Gifts → Partnership Levels."
+   ],
+   "stepsDesktop": [
+    "On Home, click ⚙️ your username - Settings → Acct → Peers / Gifts → Partnership Levels."
+   ],
+   "keywords": [
+    "partnership levels"
+   ]
+  },
+  {
+   "id": "pleb-talk-forum",
+   "title": "Pleb Talk forum",
+   "section": "Community",
+   "answer": "A forum for reading and starting discussions and articles.",
+   "link": "#forum",
+   "stepsPhone": [
+    "Tap Explore Apps at the bottom → Pleb Talk. Choose Discussions or Articles, or + New Post to write."
+   ],
+   "stepsDesktop": [
+    "On Home, click Explore Apps → Pleb Talk. Choose Discussions or Articles, or + New Post to write."
+   ],
+   "keywords": [
+    "plebtalk",
+    "pleb talk",
+    "forum",
+    "pleb talk forum"
+   ]
+  },
+  {
+   "id": "lightning-mart",
+   "title": "Lightning Mart",
+   "section": "Community",
+   "answer": "A marketplace where people list and buy items.",
+   "link": "#marketplace",
+   "stepsPhone": [
+    "Tap Explore Apps at the bottom → Lightning Mart."
+   ],
+   "stepsDesktop": [
+    "On Home, click Explore Apps → Lightning Mart."
+   ],
+   "kidsAvoid": true,
+   "keywords": [
+    "lightning mart",
+    "marketplace"
+   ]
+  },
+  {
+   "id": "spend-bitcoin",
+   "title": "Spend Bitcoin",
+   "section": "Community",
+   "answer": "Helps players find merchants that accept Bitcoin.",
+   "link": "#marketplace",
+   "stepsPhone": [
+    "Tap Learn at the bottom → Spend Bitcoin."
+   ],
+   "stepsDesktop": [
+    "On Home, click Learn → Spend Bitcoin."
+   ],
+   "kidsAvoid": true,
+   "keywords": [
+    "spend bitcoin"
+   ]
+  },
+  {
+   "id": "irl-sync-meetups",
+   "title": "IRL Sync meetups",
+   "section": "Community",
+   "answer": "Lists in-person Bitcoin meetups.",
+   "link": "#irl-sync",
+   "stepsPhone": [
+    "Tap Explore Apps at the bottom → IRL Sync."
+   ],
+   "stepsDesktop": [
+    "On Home, click Explore Apps → IRL Sync."
+   ],
+   "kidsAvoid": true,
+   "keywords": [
+    "meetup",
+    "meetups",
+    "irl sync",
+    "irl sync meetups"
+   ]
+  },
+  {
+   "id": "meetup-builder",
+   "title": "Meetup Builder",
+   "section": "Community",
+   "answer": "Helps plan or find a Bitcoin meetup.",
+   "link": "#meetup-builder",
+   "stepsPhone": [
+    "Tap Learn at the bottom → Meetup builder."
+   ],
+   "stepsDesktop": [
+    "On Home, click Learn → Meetup builder."
+   ],
+   "kidsAvoid": true,
+   "keywords": [
+    "meetup builder"
+   ]
+  },
+  {
+   "id": "notifications-and-alerts",
+   "title": "Notifications and alerts",
+   "section": "Community",
+   "answer": "Shows updates about your activity and messages.",
+   "link": "#app/notifications",
+   "stepsPhone": [
+    "Tap Alerts at the bottom."
+   ],
+   "stepsDesktop": [
+    "Click the 🔔 notifications bell."
+   ],
+   "keywords": [
+    "notifications",
+    "alerts",
+    "notifications and alerts"
+   ]
+  },
+  {
+   "id": "nacho-mode",
+   "title": "Nacho Mode",
+   "section": "Nacho",
+   "answer": "A full-screen chat with Nacho, the app's deer guide.",
+   "link": "#nacho",
+   "stepsPhone": [
+    "Tap Explore Apps at the bottom → Nacho Mode."
+   ],
+   "stepsDesktop": [
+    "On Home, click Explore Apps → Nacho Mode, or press N."
+   ],
+   "keywords": [
+    "nacho mode"
+   ]
+  },
+  {
+   "id": "ask-nacho",
+   "title": "Ask Nacho",
+   "section": "Nacho",
+   "answer": "Opens a small question box so you can ask Nacho without leaving the page.",
+   "link": "#app/mini-nacho",
+   "stepsPhone": [
+    "Tap the Nacho label next to the deer.",
+    "Type your question."
+   ],
+   "stepsDesktop": [
+    "Tap the Nacho label next to the deer.",
+    "Type your question."
+   ],
+   "keywords": [
+    "ask nacho"
+   ]
+  },
+  {
+   "id": "eli5-mode",
+   "title": "ELI5 mode",
+   "section": "Nacho",
+   "answer": "Makes Nacho's answers short and simple.",
+   "link": "#app/eli5",
+   "stepsPhone": [
+    "Open Nacho Mode, then use the 🧒 button to switch ELI5 mode on or off."
+   ],
+   "stepsDesktop": [
+    "Open Nacho Mode, then use the 🧒 button to switch ELI5 mode on or off."
+   ],
+   "keywords": [
+    "eli5 mode"
+   ]
+  },
+  {
+   "id": "quiz-me-with-nacho",
+   "title": "Quiz Me with Nacho",
+   "section": "Nacho",
+   "answer": "Starts a quick Bitcoin quiz with Nacho.",
+   "link": "#app/quiz-me",
+   "stepsPhone": [
+    "Open Ask Nacho and type \"quiz me\"."
+   ],
+   "stepsDesktop": [
+    "Open Ask Nacho and type \"quiz me\"."
+   ],
+   "keywords": [
+    "quiz me with nacho"
+   ]
+  },
+  {
+   "id": "nacho-s-story",
+   "title": "Nacho's Story",
+   "section": "Nacho",
+   "answer": "A story that unlocks one new chapter each day.",
+   "link": "#app/story",
+   "stepsPhone": [
+    "Open Home and find Today under HUB. Open More quests → Nacho's Story."
+   ],
+   "stepsDesktop": [
+    "Open Home and find Today under HUB. Open More quests → Nacho's Story."
+   ],
+   "keywords": [
+    "nacho story",
+    "nacho's story"
+   ]
+  },
+  {
+   "id": "nacho-s-closet",
+   "title": "Nacho's Closet",
+   "section": "Nacho",
+   "answer": "Lets you dress Nacho in outfits you have unlocked.",
+   "link": "#app/closet",
+   "stepsPhone": [
+    "Tap the 👔 Closet icon next to Nacho."
+   ],
+   "stepsDesktop": [
+    "Click the 👔 Closet icon next to Nacho."
+   ],
+   "keywords": [
+    "closet",
+    "nacho's closet"
+   ]
+  },
+  {
+   "id": "sign-up-or-sign-in",
+   "title": "Sign up or sign in",
+   "section": "Account, sats and payments",
+   "answer": "Saves your progress and lets you earn XP, badges and streaks.",
+   "link": "#app/signin",
+   "stepsPhone": [
+    "Tap Settings at the bottom. If you are signed out, sign in with an emailed link or one of the listed sign-in options."
+   ],
+   "stepsDesktop": [
+    "On Home, click Create Free Account / Sign In."
+   ],
+   "keywords": [
+    "sign up",
+    "sign in",
+    "log in",
+    "sign up or sign in"
+   ]
+  },
+  {
+   "id": "forgot-how-to-sign-in",
+   "title": "Forgot how to sign in",
+   "section": "Account, sats and payments",
+   "answer": "Offers help when you cannot sign in.",
+   "link": "#app/signin",
+   "stepsPhone": [
+    "Open the sign-in window → Trouble signing in?"
+   ],
+   "stepsDesktop": [
+    "Open the sign-in window → Trouble signing in?"
+   ],
+   "keywords": [
+    "forgot how to sign in"
+   ]
+  },
+  {
+   "id": "edit-your-profile",
+   "title": "Edit your profile",
+   "section": "Account, sats and payments",
+   "answer": "Changes your profile picture, bio and social links.",
+   "link": "#app/profile-picture",
+   "stepsPhone": [
+    "Tap Settings at the bottom → Acct. Edit Profile Picture or Public Profile; for bio and links, use Save Profile."
+   ],
+   "stepsDesktop": [
+    "On Home, click ⚙️ your username - Settings → Acct. Edit Profile Picture or Public Profile; for bio and links, use Save Profile."
+   ],
+   "keywords": [
+    "edit your profile"
+   ]
+  },
+  {
+   "id": "claim-or-withdraw-sats",
+   "title": "Claim or withdraw sats",
+   "section": "Account, sats and payments",
+   "answer": "Sends earned sats to your Lightning wallet. Only players confirmed as 18 or older can claim sats.",
+   "link": "#sats",
+   "stepsPhone": [
+    "Tap Settings at the bottom → Sats → Claim Sats."
+   ],
+   "stepsDesktop": [
+    "On Home, click ⚙️ your username - Settings → Sats → Claim Sats."
+   ],
+   "keywords": [
+    "claim or withdraw sats"
+   ]
+  },
+  {
+   "id": "age-check",
+   "title": "Age check",
+   "section": "Account, sats and payments",
+   "answer": "Confirms that a player is 18 or older before they can use sats features.",
+   "link": "#app/age-check",
+   "stepsPhone": [
+    "Tap Settings at the bottom → Sats. If asked, the Quick age check appears; choose I'm 18 or older only if that is true."
+   ],
+   "stepsDesktop": [
+    "On Home, click ⚙️ your username - Settings → Sats. If asked, the Quick age check appears; choose I'm 18 or older only if that is true."
+   ],
+   "keywords": [
+    "age check"
+   ]
+  },
+  {
+   "id": "lightning-wallet",
+   "title": "Lightning Wallet",
+   "section": "Account, sats and payments",
+   "answer": "Connects your own Lightning wallet for sending and receiving payments.",
+   "link": "#lightning",
+   "stepsPhone": [
+    "Tap Explore Apps at the bottom → Wallet."
+   ],
+   "stepsDesktop": [
+    "On Home, click Explore Apps → Wallet."
+   ],
+   "kidsAvoid": true,
+   "keywords": [
+    "lightning wallet",
+    "connect wallet"
+   ]
+  },
+  {
+   "id": "lightning-tips",
+   "title": "Lightning tips",
+   "section": "Account, sats and payments",
+   "answer": "Sends a small voluntary Bitcoin tip to another player. Only for players confirmed as 18 or older.",
+   "link": "#app/tips",
+   "stepsPhone": [
+    "Open the other player's profile → ⚡ Tip followed by their name. Choose an amount and confirm."
+   ],
+   "stepsDesktop": [
+    "Open the other player's profile → ⚡ Tip followed by their name. Choose an amount and confirm."
+   ],
+   "keywords": [
+    "lightning tips"
+   ]
+  },
+  {
+   "id": "faq",
+   "title": "FAQ",
+   "section": "Help and extras",
+   "answer": "Short answers to common questions about Bitcoin Quest.",
+   "link": "#faq",
+   "stepsPhone": [
+    "Open Home, scroll down and open FAQ."
+   ],
+   "stepsDesktop": [
+    "Open Home, scroll down and open FAQ."
+   ],
+   "keywords": [
+    "faq"
+   ]
+  },
+  {
+   "id": "quest-guide",
+   "title": "Quest Guide",
+   "section": "Help and extras",
+   "answer": "Explains how to earn XP and level up.",
+   "link": null,
+   "stepsPhone": [
+    "Open Home, scroll down and open Your Quest Begins."
+   ],
+   "stepsDesktop": [
+    "Open Home, scroll down and open Your Quest Begins."
+   ],
+   "noLink": true,
+   "keywords": [
+    "quest guide"
+   ]
+  },
+  {
+   "id": "welcome-tour",
+   "title": "Welcome tour",
+   "section": "Help and extras",
+   "answer": "A short tour of what you can do in the app.",
+   "link": "#app/prefs",
+   "stepsPhone": [
+    "Tap Settings at the bottom → Prefs → Replay welcome tour."
+   ],
+   "stepsDesktop": [
+    "On Home, click ⚙️ your username - Settings → Prefs → Replay welcome tour."
+   ],
+   "replacedLink": "#welcome-tour",
+   "keywords": [
+    "welcome tour"
+   ]
+  },
+  {
+   "id": "keyboard-shortcuts",
+   "title": "Keyboard shortcuts",
+   "section": "Help and extras",
+   "answer": "Lists keyboard controls for the app.",
+   "link": "#app/shortcuts",
+   "stepsPhone": [
+    "Tap Settings at the bottom → Prefs → Advanced Prefs → Keyboard Shortcuts & Gestures."
+   ],
+   "stepsDesktop": [
+    "Press ? on your keyboard."
+   ],
+   "keywords": [
+    "keyboard shortcuts",
+    "shortcuts"
+   ]
+  },
+  {
+   "id": "patch-notes",
+   "title": "Patch Notes",
+   "section": "Help and extras",
+   "answer": "Lists recent changes to Bitcoin Quest.",
+   "link": "#app/patch-notes",
+   "stepsPhone": [
+    "Open Home and select Patch Notes — Latest updates near the logo."
+   ],
+   "stepsDesktop": [
+    "Open Home and select Patch Notes — Latest updates near the logo."
+   ],
+   "keywords": [
+    "patch notes"
+   ]
+  },
+  {
+   "id": "resets-timelines-odds",
+   "title": "Resets, Timelines & Odds",
+   "section": "Help and extras",
+   "answer": "Shows when daily activities and events reset.",
+   "link": "#app/resets",
+   "stepsPhone": [
+    "Open Home and select Resets, Timelines & Odds near the logo."
+   ],
+   "stepsDesktop": [
+    "Open Home and select Resets, Timelines & Odds near the logo."
+   ],
+   "keywords": [
+    "resets, timelines & odds"
+   ]
+  },
+  {
+   "id": "feedback-and-topic-suggestions",
+   "title": "Feedback and topic suggestions",
+   "section": "Help and extras",
+   "answer": "Lets players suggest a topic or leave feedback.",
+   "link": null,
+   "stepsPhone": [
+    "Open Home, scroll down → Support & Feedback → Suggest a Topic or Leave Feedback → Submit."
+   ],
+   "stepsDesktop": [
+    "Open Home, scroll down → Support & Feedback → Suggest a Topic or Leave Feedback → Submit."
+   ],
+   "noLink": true,
+   "keywords": [
+    "feedback and topic suggestions"
+   ]
+  },
+  {
+   "id": "donate-to-the-archive",
+   "title": "Donate to the archive",
+   "section": "Help and extras",
+   "answer": "Supports the free Bitcoin education archive.",
+   "link": "#app/donate",
+   "stepsPhone": [
+    "Open Home, scroll down → Donate."
+   ],
+   "stepsDesktop": [
+    "Open Home, scroll down → Donate."
+   ],
+   "kidsAvoid": true,
+   "keywords": [
+    "donate to the archive"
+   ]
+  },
+  {
+   "id": "country-user-data",
+   "title": "Country user data",
+   "section": "Help and extras",
+   "answer": "Shows general information about the countries of Explorers.",
+   "link": null,
+   "stepsPhone": [
+    "Open Home, scroll down → Country user data."
+   ],
+   "stepsDesktop": [
+    "Open Home, scroll down → Country user data."
+   ],
+   "noLink": true,
+   "keywords": [
+    "country user data"
+   ]
+  },
+  {
+   "id": "faction-chats",
+   "title": "Faction chats",
+   "section": "Opening Jan 3",
+   "answer": "Chat rooms for your own faction, Cyber Hornets or Honey Badgers.",
+   "link": "#chat",
+   "stepsPhone": [
+    "Tap Chat at the bottom → Global. In the Channel dropdown, choose Cyber Hornets or Honey Badgers, whichever is yours."
+   ],
+   "stepsDesktop": [
+    "Open Chat → Global. In the Channel dropdown, choose Cyber Hornets or Honey Badgers, whichever is yours."
+   ],
+   "liveFrom": "2027-01-03",
+   "keywords": [
+    "faction chat",
+    "faction chats"
+   ]
+  },
+  {
+   "id": "guilds-and-guild-chat",
+   "title": "Guilds and guild chat",
+   "section": "Opening Jan 3",
+   "answer": "Small groups of players from the same faction who can chat together.",
+   "link": "#favor",
+   "stepsPhone": [
+    "Tap Home at the bottom. Under HUB, open Satoshi's Favor → Earn Favor, then scroll to the guild tabs."
+   ],
+   "stepsDesktop": [
+    "On Home, under HUB, open Satoshi's Favor → Earn Favor, then scroll to the guild tabs."
+   ],
+   "liveFrom": "2027-01-03",
+   "keywords": [
+    "guild",
+    "guilds",
+    "guilds and guild chat"
+   ]
+  },
+  {
+   "id": "find-a-bitcoin-buddy",
+   "title": "Find a Bitcoin Buddy",
+   "section": "Opening Jan 3",
+   "answer": "Pairs one Explorer with another for a one-on-one learning conversation.",
+   "link": "#app/buddy",
+   "stepsPhone": [
+    "Tap Chat at the bottom → Global → 🤝 Find a Buddy. Pick Your Experience Level and Learn or Teach, then tap Find My Buddy."
+   ],
+   "stepsDesktop": [
+    "Open Chat → Global → 🤝 Find a Buddy. Pick Your Experience Level and Learn or Teach, then tap Find My Buddy."
+   ],
+   "liveFrom": "2027-01-03",
+   "liveFlag": "buddyLive",
+   "keywords": [
+    "bitcoin buddy",
+    "find a buddy",
+    "buddy",
+    "find a bitcoin buddy"
+   ]
+  },
+  {
+   "id": "citadel-parts-shop",
+   "title": "Citadel parts shop",
+   "section": "Opening Jan 3",
+   "answer": "Lets players collect parts for their Citadel using earned OrangeTix or by finishing lessons.",
+   "link": "#app/citadel",
+   "stepsPhone": [
+    "Open Home and find Today under HUB. Open More quests → Citadel → Parts shop."
+   ],
+   "stepsDesktop": [
+    "Open Home and find Today under HUB. Open More quests → Citadel → Parts shop."
+   ],
+   "liveFrom": "2027-01-03",
+   "keywords": [
+    "citadel",
+    "citadel parts shop"
+   ]
+  },
+  {
+   "id": "premium",
+   "title": "Premium",
+   "section": "Opening Jan 3",
+   "answer": "An optional paid membership for players confirmed as 18 or older: $5/month, $50/year, or $150 for Founders' Lifetime. It includes 100 Embers a month.",
+   "link": "#app/citadel",
+   "stepsPhone": [
+    "Open Home and find Today under HUB. Open More quests → Citadel → Get Premium."
+   ],
+   "stepsDesktop": [
+    "Open Home and find Today under HUB. Open More quests → Citadel → Get Premium."
+   ],
+   "liveFrom": "2027-01-03",
+   "kidsAvoid": true,
+   "keywords": [
+    "premium"
+   ]
+  },
+  {
+   "id": "settings-acct-what-s-new",
+   "title": "What's new",
+   "section": "Settings",
+   "answer": "What's new: Opens Patch Notes.",
+   "link": "#app/settings",
+   "stepsPhone": [
+    "Settings → Acct → What's new."
+   ],
+   "stepsDesktop": [
+    "Settings → Acct → What's new."
+   ],
+   "settings": true,
+   "tab": "Acct",
+   "path": "Settings → Acct → What's new",
+   "keywords": [
+    "what's new"
+   ]
+  },
+  {
+   "id": "settings-acct-title-flair",
+   "title": "Title & Flair",
+   "section": "Settings",
+   "answer": "Title & Flair: Choose an unlocked Title or Chat flair, or choose none.",
+   "link": "#app/settings",
+   "stepsPhone": [
+    "Settings → Acct → Title & Flair."
+   ],
+   "stepsDesktop": [
+    "Settings → Acct → Title & Flair."
+   ],
+   "settings": true,
+   "tab": "Acct",
+   "path": "Settings → Acct → Title & Flair",
+   "keywords": [
+    "title & flair"
+   ]
+  },
+  {
+   "id": "settings-acct-country",
+   "title": "Country",
+   "section": "Settings",
+   "answer": "Country: Optional country shown on your public profile.",
+   "link": "#app/settings",
+   "stepsPhone": [
+    "Settings → Acct → Country."
+   ],
+   "stepsDesktop": [
+    "Settings → Acct → Country."
+   ],
+   "settings": true,
+   "tab": "Acct",
+   "path": "Settings → Acct → Country",
+   "keywords": [
+    "country"
+   ]
+  },
+  {
+   "id": "settings-acct-faction",
+   "title": "Faction",
+   "section": "Settings",
+   "answer": "Faction: Choose Cyber Hornets or Honey Badgers. This choice is permanent.",
+   "link": "#app/settings",
+   "stepsPhone": [
+    "Settings → Acct → Faction."
+   ],
+   "stepsDesktop": [
+    "Settings → Acct → Faction."
+   ],
+   "settings": true,
+   "tab": "Acct",
+   "path": "Settings → Acct → Faction",
+   "keywords": [
+    "faction"
+   ]
+  },
+  {
+   "id": "settings-acct-profile-picture",
+   "title": "Profile Picture",
+   "section": "Settings",
+   "answer": "Profile Picture: Upload Photo or Change Photo sets your picture. Remove deletes the current one. A square image up to 2MB is recommended.",
+   "link": "#app/settings",
+   "stepsPhone": [
+    "Settings → Acct → Profile Picture."
+   ],
+   "stepsDesktop": [
+    "Settings → Acct → Profile Picture."
+   ],
+   "settings": true,
+   "tab": "Acct",
+   "path": "Settings → Acct → Profile Picture",
+   "keywords": [
+    "profile picture",
+    "change my picture",
+    "avatar"
+   ]
+  },
+  {
+   "id": "settings-acct-name-tag",
+   "title": "Name Tag",
+   "section": "Settings",
+   "answer": "Name Tag: Choose which earned tag appears next to your name in chat and on your profile, or choose No tag.",
+   "link": "#app/settings",
+   "stepsPhone": [
+    "Settings → Acct → Name Tag."
+   ],
+   "stepsDesktop": [
+    "Settings → Acct → Name Tag."
+   ],
+   "settings": true,
+   "tab": "Acct",
+   "path": "Settings → Acct → Name Tag",
+   "keywords": [
+    "name tag"
+   ]
+  },
+  {
+   "id": "settings-acct-public-profile-bio",
+   "title": "Public Profile: Bio",
+   "section": "Settings",
+   "answer": "Public Profile: Bio: Write a short description of yourself, up to 160 characters, then use Save Profile.",
+   "link": "#app/settings",
+   "stepsPhone": [
+    "Settings → Acct → Public Profile."
+   ],
+   "stepsDesktop": [
+    "Settings → Acct → Public Profile."
+   ],
+   "settings": true,
+   "tab": "Acct",
+   "path": "Settings → Acct → Public Profile",
+   "keywords": [
+    "public profile"
+   ]
+  },
+  {
+   "id": "settings-acct-links-socials",
+   "title": "Links & Socials",
+   "section": "Settings",
+   "answer": "Links & Socials: Add or remove Website, Twitter/X, Nostr, Instagram, TikTok, GitHub, a public contact Email, or Lightning. Use Save Profile to save.",
+   "link": "#app/settings",
+   "stepsPhone": [
+    "Settings → Acct → Public Profile → Links & Socials → Add a link."
+   ],
+   "stepsDesktop": [
+    "Settings → Acct → Public Profile → Links & Socials → Add a link."
+   ],
+   "settings": true,
+   "tab": "Acct",
+   "path": "Settings → Acct → Public Profile → Links & Socials → Add a link",
+   "keywords": [
+    "links & socials"
+   ]
+  },
+  {
+   "id": "settings-acct-lightning-address",
+   "title": "Lightning Address",
+   "section": "Settings",
+   "answer": "Lightning Address: Sets where your sats withdrawals go. Once saved, it is permanent; changing it requires a support request. For account, sats, payout, reward, refund or login problems, players email info.603btc@gmail.com with their username.",
+   "link": "#app/settings",
+   "stepsPhone": [
+    "Settings → Acct → Set your withdrawal Lightning Address."
+   ],
+   "stepsDesktop": [
+    "Settings → Acct → Set your withdrawal Lightning Address."
+   ],
+   "settings": true,
+   "tab": "Acct",
+   "path": "Settings → Acct → Set your withdrawal Lightning Address",
+   "keywords": [
+    "lightning address"
+   ]
+  },
+  {
+   "id": "settings-acct-connect-a-lightning-wallet",
+   "title": "Connect a Lightning Wallet",
+   "section": "Settings",
+   "answer": "Connect a Lightning Wallet: Opens the wallet page. Shown when no Lightning Address is saved.",
+   "link": "#app/settings",
+   "stepsPhone": [
+    "Settings → Acct → Connect a Lightning Wallet."
+   ],
+   "stepsDesktop": [
+    "Settings → Acct → Connect a Lightning Wallet."
+   ],
+   "settings": true,
+   "tab": "Acct",
+   "path": "Settings → Acct → Connect a Lightning Wallet",
+   "keywords": [
+    "connect a lightning wallet"
+   ]
+  },
+  {
+   "id": "settings-acct-peers-gifts-and-partnership-levels",
+   "title": "Peers / Gifts and Partnership Levels",
+   "section": "Settings",
+   "answer": "Peers / Gifts and Partnership Levels: Shows peers, received and sent connections, gift information and partnership levels with peers.",
+   "link": "#app/settings",
+   "stepsPhone": [
+    "Settings → Acct → Peers / Gifts."
+   ],
+   "stepsDesktop": [
+    "Settings → Acct → Peers / Gifts."
+   ],
+   "settings": true,
+   "tab": "Acct",
+   "path": "Settings → Acct → Peers / Gifts",
+   "keywords": [
+    "peers / gifts and partnership levels"
+   ]
+  },
+  {
+   "id": "settings-acct-account-details",
+   "title": "Account Details",
+   "section": "Settings",
+   "answer": "Account Details: Read-only Email, Name, Sign-in method and Member since.",
+   "link": "#app/settings",
+   "stepsPhone": [
+    "Settings → Acct → Advanced Account → Account Details."
+   ],
+   "stepsDesktop": [
+    "Settings → Acct → Advanced Account → Account Details."
+   ],
+   "settings": true,
+   "tab": "Acct",
+   "path": "Settings → Acct → Advanced Account → Account Details",
+   "keywords": [
+    "account details"
+   ]
+  },
+  {
+   "id": "settings-acct-display-badge",
+   "title": "Display Badge",
+   "section": "Settings",
+   "answer": "Display Badge: Choose an earned badge to show next to your name instead of your rank emoji.",
+   "link": "#app/settings",
+   "stepsPhone": [
+    "Settings → Acct → Advanced Account → Display Badge."
+   ],
+   "stepsDesktop": [
+    "Settings → Acct → Advanced Account → Display Badge."
+   ],
+   "settings": true,
+   "tab": "Acct",
+   "path": "Settings → Acct → Advanced Account → Display Badge",
+   "keywords": [
+    "display badge"
+   ]
+  },
+  {
+   "id": "settings-acct-change-username",
+   "title": "Change Username",
+   "section": "Settings",
+   "answer": "Change Username: Enter a new username and use Save New Username.",
+   "link": "#app/settings",
+   "stepsPhone": [
+    "Settings → Acct → Advanced Account → Change Username."
+   ],
+   "stepsDesktop": [
+    "Settings → Acct → Advanced Account → Change Username."
+   ],
+   "settings": true,
+   "tab": "Acct",
+   "path": "Settings → Acct → Advanced Account → Change Username",
+   "keywords": [
+    "change username",
+    "change my username",
+    "change my name"
+   ]
+  },
+  {
+   "id": "settings-acct-artist-profile",
+   "title": "Artist Profile",
+   "section": "Settings",
+   "answer": "Artist Profile: Edit the profile you use as a Bitcoin Beats artist.",
+   "link": "#app/settings",
+   "stepsPhone": [
+    "Settings → Acct → Advanced Account → Artist Profile."
+   ],
+   "stepsDesktop": [
+    "Settings → Acct → Advanced Account → Artist Profile."
+   ],
+   "settings": true,
+   "tab": "Acct",
+   "path": "Settings → Acct → Advanced Account → Artist Profile",
+   "keywords": [
+    "artist profile"
+   ]
+  },
+  {
+   "id": "settings-acct-sign-in-methods",
+   "title": "Sign-in methods",
+   "section": "Settings",
+   "answer": "Sign-in methods: Link email or Google, and manage linked sign-in providers.",
+   "link": "#app/settings",
+   "stepsPhone": [
+    "Settings → Acct → Sign-in methods."
+   ],
+   "stepsDesktop": [
+    "Settings → Acct → Sign-in methods."
+   ],
+   "settings": true,
+   "tab": "Acct",
+   "path": "Settings → Acct → Sign-in methods",
+   "keywords": [
+    "sign-in methods"
+   ]
+  },
+  {
+   "id": "settings-acct-add-email-change-email",
+   "title": "Add email / Change email",
+   "section": "Settings",
+   "answer": "Add email / Change email: Add an email address or change the email used for an email sign-in. Providers such as Google keep their own email.",
+   "link": "#app/settings",
+   "stepsPhone": [
+    "Settings → Acct → Email."
+   ],
+   "stepsDesktop": [
+    "Settings → Acct → Email."
+   ],
+   "settings": true,
+   "tab": "Acct",
+   "path": "Settings → Acct → Email",
+   "keywords": [
+    "add email / change email"
+   ]
+  },
+  {
+   "id": "settings-acct-clear-guest-data",
+   "title": "Clear guest data",
+   "section": "Settings",
+   "answer": "Clear guest data: Clears the guest session and its stored progress, for guest accounts.",
+   "link": "#app/settings",
+   "stepsPhone": [
+    "Settings → Acct → Guest data."
+   ],
+   "stepsDesktop": [
+    "Settings → Acct → Guest data."
+   ],
+   "settings": true,
+   "tab": "Acct",
+   "path": "Settings → Acct → Guest data",
+   "keywords": [
+    "clear guest data"
+   ]
+  },
+  {
+   "id": "settings-acct-delete-account",
+   "title": "Delete account",
+   "section": "Settings",
+   "answer": "Delete account: Permanently deletes the account after you confirm your username. Any sats left are lost, and there is no waiting period.",
+   "link": "#app/settings",
+   "stepsPhone": [
+    "Settings → Acct → Delete account."
+   ],
+   "stepsDesktop": [
+    "Settings → Acct → Delete account."
+   ],
+   "settings": true,
+   "tab": "Acct",
+   "path": "Settings → Acct → Delete account",
+   "keywords": [
+    "delete account",
+    "delete my account"
+   ]
+  },
+  {
+   "id": "settings-acct-sign-out",
+   "title": "Sign Out",
+   "section": "Settings",
+   "answer": "Sign Out: Signs you out.",
+   "link": "#app/settings",
+   "stepsPhone": [
+    "Settings → Acct → Sign Out."
+   ],
+   "stepsDesktop": [
+    "Settings → Acct → Sign Out."
+   ],
+   "settings": true,
+   "tab": "Acct",
+   "path": "Settings → Acct → Sign Out",
+   "keywords": [
+    "sign out"
+   ]
+  },
+  {
+   "id": "settings-acct-premium-manage-subscription",
+   "title": "Premium: Manage subscription",
+   "section": "Settings",
+   "answer": "Premium: Manage subscription: For Premium card subscribers: update the card, see receipts or cancel.",
+   "link": "#app/settings",
+   "stepsPhone": [
+    "Settings → Acct → Premium → Manage subscription."
+   ],
+   "stepsDesktop": [
+    "Settings → Acct → Premium → Manage subscription."
+   ],
+   "settings": true,
+   "tab": "Acct",
+   "path": "Settings → Acct → Premium → Manage subscription",
+   "liveFrom": "2027-01-03",
+   "keywords": [
+    "premium"
+   ]
+  },
+  {
+   "id": "settings-scholar-channel-quests",
+   "title": "Channel Quests",
+   "section": "Settings",
+   "answer": "Channel Quests: Start practice questions on a Bitcoin topic.",
+   "link": "#app/scholar",
+   "stepsPhone": [
+    "Settings → Scholar → Channel Quests → Start a Quest."
+   ],
+   "stepsDesktop": [
+    "Settings → Scholar → Channel Quests → Start a Quest."
+   ],
+   "settings": true,
+   "tab": "Scholar",
+   "path": "Settings → Scholar → Channel Quests → Start a Quest",
+   "keywords": [
+    "channel quests"
+   ]
+  },
+  {
+   "id": "settings-scholar-bitcoin-scholar-certification",
+   "title": "Bitcoin Scholar Certification",
+   "section": "Settings",
+   "answer": "Bitcoin Scholar Certification: Start the Bitcoin Scholar exam, or view the certificate after passing.",
+   "link": "#app/scholar",
+   "stepsPhone": [
+    "Settings → Scholar."
+   ],
+   "stepsDesktop": [
+    "Settings → Scholar."
+   ],
+   "settings": true,
+   "tab": "Scholar",
+   "path": "Settings → Scholar",
+   "keywords": [
+    "bitcoin scholar certification"
+   ]
+  },
+  {
+   "id": "settings-scholar-bitcoin-protocol-expert",
+   "title": "Bitcoin Protocol Expert",
+   "section": "Settings",
+   "answer": "Bitcoin Protocol Expert: Start the technical certification exam, or view the certificate after passing.",
+   "link": "#app/scholar",
+   "stepsPhone": [
+    "Settings → Scholar."
+   ],
+   "stepsDesktop": [
+    "Settings → Scholar."
+   ],
+   "settings": true,
+   "tab": "Scholar",
+   "path": "Settings → Scholar",
+   "keywords": [
+    "bitcoin protocol expert"
+   ]
+  },
+  {
+   "id": "settings-scholar-study-flashcards",
+   "title": "Study Flashcards",
+   "section": "Settings",
+   "answer": "Study Flashcards: Open flashcard decks by topic.",
+   "link": "#app/scholar",
+   "stepsPhone": [
+    "Settings → Scholar → Study Flashcards."
+   ],
+   "stepsDesktop": [
+    "Settings → Scholar → Study Flashcards."
+   ],
+   "settings": true,
+   "tab": "Scholar",
+   "path": "Settings → Scholar → Study Flashcards",
+   "keywords": [
+    "study flashcards"
+   ]
+  },
+  {
+   "id": "settings-scholar-the-weekly-signal",
+   "title": "The Weekly Signal",
+   "section": "Settings",
+   "answer": "The Weekly Signal: Read curated Bitcoin news and articles.",
+   "link": "#app/scholar",
+   "stepsPhone": [
+    "Settings → Scholar → The Weekly Signal."
+   ],
+   "stepsDesktop": [
+    "Settings → Scholar → The Weekly Signal."
+   ],
+   "settings": true,
+   "tab": "Scholar",
+   "path": "Settings → Scholar → The Weekly Signal",
+   "keywords": [
+    "the weekly signal"
+   ]
+  },
+  {
+   "id": "settings-sats-claim-sats",
+   "title": "Claim Sats",
+   "section": "Settings",
+   "answer": "Claim Sats: For players confirmed as 18 or older. Shows claimable sats, Cipher sats balance, requirements and the claim button.",
+   "link": "#sats",
+   "stepsPhone": [
+    "Settings → Sats → Claim Sats."
+   ],
+   "stepsDesktop": [
+    "Settings → Sats → Claim Sats."
+   ],
+   "settings": true,
+   "tab": "Sats",
+   "path": "Settings → Sats → Claim Sats",
+   "keywords": [
+    "claim sats"
+   ]
+  },
+  {
+   "id": "settings-sats-lightning-address",
+   "title": "Lightning Address",
+   "section": "Settings",
+   "answer": "Lightning Address: Save or view the address used for withdrawals.",
+   "link": "#sats",
+   "stepsPhone": [
+    "Settings → Sats → Lightning Address."
+   ],
+   "stepsDesktop": [
+    "Settings → Sats → Lightning Address."
+   ],
+   "settings": true,
+   "tab": "Sats",
+   "path": "Settings → Sats → Lightning Address",
+   "keywords": [
+    "lightning address"
+   ]
+  },
+  {
+   "id": "settings-sats-how-it-works-how-to-earn-xp",
+   "title": "How It Works / How to Earn XP",
+   "section": "Settings",
+   "answer": "How It Works / How to Earn XP: Explains sats claims and the ways to earn XP.",
+   "link": "#sats",
+   "stepsPhone": [
+    "Settings → Sats → Claim Sats."
+   ],
+   "stepsDesktop": [
+    "Settings → Sats → Claim Sats."
+   ],
+   "settings": true,
+   "tab": "Sats",
+   "path": "Settings → Sats → Claim Sats",
+   "keywords": [
+    "how it works / how to earn xp"
+   ]
+  },
+  {
+   "id": "settings-sats-withdrawal-history",
+   "title": "Withdrawal History",
+   "section": "Settings",
+   "answer": "Withdrawal History: Lists past withdrawals.",
+   "link": "#sats",
+   "stepsPhone": [
+    "Settings → Sats → Claim Sats → Withdrawal History."
+   ],
+   "stepsDesktop": [
+    "Settings → Sats → Claim Sats → Withdrawal History."
+   ],
+   "settings": true,
+   "tab": "Sats",
+   "path": "Settings → Sats → Claim Sats → Withdrawal History",
+   "keywords": [
+    "withdrawal history"
+   ]
+  },
+  {
+   "id": "settings-sats-donate-xp-donate-anonymously",
+   "title": "Donate XP / Donate anonymously",
+   "section": "Settings",
+   "answer": "Donate XP / Donate anonymously: Donate XP to charity, optionally without showing your name. Donations cannot be undone.",
+   "link": "#sats",
+   "stepsPhone": [
+    "Settings → Sats → Donate XP."
+   ],
+   "stepsDesktop": [
+    "Settings → Sats → Donate XP."
+   ],
+   "settings": true,
+   "tab": "Sats",
+   "path": "Settings → Sats → Donate XP",
+   "keywords": [
+    "donate xp / donate anonymously"
+   ]
+  },
+  {
+   "id": "settings-prefs-experience-mode",
+   "title": "Experience Mode",
+   "section": "Settings",
+   "answer": "Experience Mode: Lite: learning only. Guided: a calm start. Balanced: most features with fewer popups. Everything: every app, game and event. Your XP stays the same.",
+   "link": "#app/prefs",
+   "stepsPhone": [
+    "Settings → Prefs → Experience Mode."
+   ],
+   "stepsDesktop": [
+    "Settings → Prefs → Experience Mode."
+   ],
+   "settings": true,
+   "tab": "Prefs",
+   "path": "Settings → Prefs → Experience Mode",
+   "keywords": [
+    "experience mode",
+    "lite mode"
+   ]
+  },
+  {
+   "id": "settings-prefs-replay-welcome-tour",
+   "title": "Replay welcome tour",
+   "section": "Settings",
+   "answer": "Replay welcome tour: Plays the welcome tour again.",
+   "link": "#app/prefs",
+   "stepsPhone": [
+    "Settings → Prefs → Replay welcome tour."
+   ],
+   "stepsDesktop": [
+    "Settings → Prefs → Replay welcome tour."
+   ],
+   "settings": true,
+   "tab": "Prefs",
+   "path": "Settings → Prefs → Replay welcome tour",
+   "keywords": [
+    "replay welcome tour"
+   ]
+  },
+  {
+   "id": "settings-prefs-show-me-around-again",
+   "title": "Show me around again",
+   "section": "Settings",
+   "answer": "Show me around again: Starts the guided walkthrough again.",
+   "link": "#app/prefs",
+   "stepsPhone": [
+    "Settings → Prefs → Show me around again."
+   ],
+   "stepsDesktop": [
+    "Settings → Prefs → Show me around again."
+   ],
+   "settings": true,
+   "tab": "Prefs",
+   "path": "Settings → Prefs → Show me around again",
+   "keywords": [
+    "show me around again"
+   ]
+  },
+  {
+   "id": "settings-prefs-need-help",
+   "title": "Need help?",
+   "section": "Settings",
+   "answer": "Need help?: Opens the app's help options. For account, sats, payout, reward, refund or login problems, players email info.603btc@gmail.com with their username.",
+   "link": "#app/prefs",
+   "stepsPhone": [
+    "Settings → Prefs → Need help?."
+   ],
+   "stepsDesktop": [
+    "Settings → Prefs → Need help?."
+   ],
+   "settings": true,
+   "tab": "Prefs",
+   "path": "Settings → Prefs → Need help?",
+   "keywords": [
+    "need help?"
+   ]
+  },
+  {
+   "id": "settings-prefs-your-privacy-choices",
+   "title": "Your Privacy Choices",
+   "section": "Settings",
+   "answer": "Your Privacy Choices: Do not sell or share my personal information opts out of personalized ads. The app may still show non-personalized ads.",
+   "link": "#app/prefs",
+   "stepsPhone": [
+    "Settings → Prefs → Your Privacy Choices."
+   ],
+   "stepsDesktop": [
+    "Settings → Prefs → Your Privacy Choices."
+   ],
+   "settings": true,
+   "tab": "Prefs",
+   "path": "Settings → Prefs → Your Privacy Choices",
+   "keywords": [
+    "your privacy choices"
+   ]
+  },
+  {
+   "id": "settings-prefs-theme",
+   "title": "Theme",
+   "section": "Settings",
+   "answer": "Theme: Dark, OLED (pure black) or Light.",
+   "link": "#app/prefs",
+   "stepsPhone": [
+    "Settings → Prefs → Appearance → Theme."
+   ],
+   "stepsDesktop": [
+    "Settings → Prefs → Appearance → Theme."
+   ],
+   "settings": true,
+   "tab": "Prefs",
+   "path": "Settings → Prefs → Appearance → Theme",
+   "keywords": [
+    "theme",
+    "dark mode",
+    "light mode",
+    "oled"
+   ]
+  },
+  {
+   "id": "settings-prefs-font-size",
+   "title": "Font Size",
+   "section": "Settings",
+   "answer": "Font Size: Small, Medium or Large text.",
+   "link": "#app/prefs",
+   "stepsPhone": [
+    "Settings → Prefs → Appearance → Font Size."
+   ],
+   "stepsDesktop": [
+    "Settings → Prefs → Appearance → Font Size."
+   ],
+   "settings": true,
+   "tab": "Prefs",
+   "path": "Settings → Prefs → Appearance → Font Size",
+   "keywords": [
+    "font size",
+    "text size"
+   ]
+  },
+  {
+   "id": "settings-prefs-language",
+   "title": "Language",
+   "section": "Settings",
+   "answer": "Language: Translates the site into one of the listed languages; English is the default.",
+   "link": "#app/prefs",
+   "stepsPhone": [
+    "Settings → Prefs → Language."
+   ],
+   "stepsDesktop": [
+    "Settings → Prefs → Language."
+   ],
+   "settings": true,
+   "tab": "Prefs",
+   "path": "Settings → Prefs → Language",
+   "keywords": [
+    "language",
+    "translate"
+   ]
+  },
+  {
+   "id": "settings-prefs-sound-effects",
+   "title": "Sound Effects",
+   "section": "Settings",
+   "answer": "Sound Effects: Turns sound effects on or off.",
+   "link": "#app/prefs",
+   "stepsPhone": [
+    "Settings → Prefs → Sound → Sound Effects."
+   ],
+   "stepsDesktop": [
+    "Settings → Prefs → Sound → Sound Effects."
+   ],
+   "settings": true,
+   "tab": "Prefs",
+   "path": "Settings → Prefs → Sound → Sound Effects",
+   "keywords": [
+    "sound effects"
+   ]
+  },
+  {
+   "id": "settings-prefs-volume",
+   "title": "Volume",
+   "section": "Settings",
+   "answer": "Volume: Changes how loud sounds are.",
+   "link": "#app/prefs",
+   "stepsPhone": [
+    "Settings → Prefs → Sound → Volume."
+   ],
+   "stepsDesktop": [
+    "Settings → Prefs → Sound → Volume."
+   ],
+   "settings": true,
+   "tab": "Prefs",
+   "path": "Settings → Prefs → Sound → Volume",
+   "keywords": [
+    "volume"
+   ]
+  },
+  {
+   "id": "settings-prefs-show-nacho",
+   "title": "Show Nacho",
+   "section": "Settings",
+   "answer": "Show Nacho: Shows or hides the Nacho mascot.",
+   "link": "#app/prefs",
+   "stepsPhone": [
+    "Settings → Prefs → Advanced Prefs → Nacho (Mascot)."
+   ],
+   "stepsDesktop": [
+    "Settings → Prefs → Advanced Prefs → Nacho (Mascot)."
+   ],
+   "settings": true,
+   "tab": "Prefs",
+   "path": "Settings → Prefs → Advanced Prefs → Nacho (Mascot)",
+   "keywords": [
+    "show nacho"
+   ]
+  },
+  {
+   "id": "settings-prefs-keep-nacho-at-the-bottom",
+   "title": "Keep Nacho at the bottom",
+   "section": "Settings",
+   "answer": "Keep Nacho at the bottom: On: Nacho stays on the bottom line. Off: you can drag him anywhere.",
+   "link": "#app/prefs",
+   "stepsPhone": [
+    "Settings → Prefs → Advanced Prefs → Nacho (Mascot)."
+   ],
+   "stepsDesktop": [
+    "Settings → Prefs → Advanced Prefs → Nacho (Mascot)."
+   ],
+   "settings": true,
+   "tab": "Prefs",
+   "path": "Settings → Prefs → Advanced Prefs → Nacho (Mascot)",
+   "keywords": [
+    "keep nacho at the bottom"
+   ]
+  },
+  {
+   "id": "settings-prefs-nacho-sounds",
+   "title": "Nacho Sounds",
+   "section": "Settings",
+   "answer": "Nacho Sounds: Turns Nacho's sounds on or off.",
+   "link": "#app/prefs",
+   "stepsPhone": [
+    "Settings → Prefs → Advanced Prefs → Nacho (Mascot)."
+   ],
+   "stepsDesktop": [
+    "Settings → Prefs → Advanced Prefs → Nacho (Mascot)."
+   ],
+   "settings": true,
+   "tab": "Prefs",
+   "path": "Settings → Prefs → Advanced Prefs → Nacho (Mascot)",
+   "keywords": [
+    "nacho sounds"
+   ]
+  },
+  {
+   "id": "settings-prefs-friendship-level",
+   "title": "Friendship Level",
+   "section": "Settings",
+   "answer": "Friendship Level: Shows your friendship level with Nacho.",
+   "link": "#app/prefs",
+   "stepsPhone": [
+    "Settings → Prefs → Advanced Prefs → Nacho (Mascot)."
+   ],
+   "stepsDesktop": [
+    "Settings → Prefs → Advanced Prefs → Nacho (Mascot)."
+   ],
+   "settings": true,
+   "tab": "Prefs",
+   "path": "Settings → Prefs → Advanced Prefs → Nacho (Mascot)",
+   "keywords": [
+    "friendship level"
+   ]
+  },
+  {
+   "id": "settings-prefs-default-to-nacho-mode",
+   "title": "Default to Nacho Mode",
+   "section": "Settings",
+   "answer": "Default to Nacho Mode: Opens Nacho Mode automatically when the site loads.",
+   "link": "#app/prefs",
+   "stepsPhone": [
+    "Settings → Prefs → Advanced Prefs → Nacho (Mascot)."
+   ],
+   "stepsDesktop": [
+    "Settings → Prefs → Advanced Prefs → Nacho (Mascot)."
+   ],
+   "settings": true,
+   "tab": "Prefs",
+   "path": "Settings → Prefs → Advanced Prefs → Nacho (Mascot)",
+   "keywords": [
+    "default to nacho mode"
+   ]
+  },
+  {
+   "id": "settings-prefs-haptic-feedback",
+   "title": "Haptic Feedback",
+   "section": "Settings",
+   "answer": "Haptic Feedback: Vibrate on XP, badges and button taps.",
+   "link": "#app/prefs",
+   "stepsPhone": [
+    "Settings → Prefs → Advanced Prefs → Haptic Feedback."
+   ],
+   "stepsDesktop": [
+    "Settings → Prefs → Advanced Prefs → Haptic Feedback."
+   ],
+   "settings": true,
+   "tab": "Prefs",
+   "path": "Settings → Prefs → Advanced Prefs → Haptic Feedback",
+   "keywords": [
+    "haptic feedback"
+   ]
+  },
+  {
+   "id": "settings-prefs-online-status",
+   "title": "Online Status",
+   "section": "Settings",
+   "answer": "Online Status: Choose whether other players can see when you are active.",
+   "link": "#app/prefs",
+   "stepsPhone": [
+    "Settings → Prefs → Advanced Prefs → Online Status."
+   ],
+   "stepsDesktop": [
+    "Settings → Prefs → Advanced Prefs → Online Status."
+   ],
+   "settings": true,
+   "tab": "Prefs",
+   "path": "Settings → Prefs → Advanced Prefs → Online Status",
+   "keywords": [
+    "online status"
+   ]
+  },
+  {
+   "id": "settings-prefs-notifications",
+   "title": "Notifications",
+   "section": "Settings",
+   "answer": "Notifications: All notifications is the main switch. Separate switches: Rewards & wins, Peer keys & gifts, Satoshi's Favor, PvP lobby, Prediction results, Chat mentions, Direct messages, PlebTalk & Marketplace, Daily reminders, News & Hot Topics, and Referrals. Send me a test notification checks that notifications reach this device.",
+   "link": "#app/prefs",
+   "stepsPhone": [
+    "Settings → Prefs → Advanced Prefs → Notifications."
+   ],
+   "stepsDesktop": [
+    "Settings → Prefs → Advanced Prefs → Notifications."
+   ],
+   "settings": true,
+   "tab": "Prefs",
+   "path": "Settings → Prefs → Advanced Prefs → Notifications",
+   "keywords": [
+    "mention notifications",
+    "turn off mentions",
+    "mute mentions",
+    "notification settings",
+    "notifications"
+   ]
+  },
+  {
+   "id": "settings-prefs-pvp-lobby-push",
+   "title": "PvP lobby push",
+   "section": "Settings",
+   "answer": "PvP lobby push: Turns on push notifications when people are waiting in the PvP lobby. Off unless you enable it.",
+   "link": "#app/prefs",
+   "stepsPhone": [
+    "Settings → Prefs → Advanced Prefs → PvP lobby push."
+   ],
+   "stepsDesktop": [
+    "Settings → Prefs → Advanced Prefs → PvP lobby push."
+   ],
+   "settings": true,
+   "tab": "Prefs",
+   "path": "Settings → Prefs → Advanced Prefs → PvP lobby push",
+   "keywords": [
+    "pvp lobby push"
+   ]
+  },
+  {
+   "id": "settings-prefs-mute-pvp-alerts",
+   "title": "Mute PvP alerts",
+   "section": "Settings",
+   "answer": "Mute PvP alerts: Hides the in-app popup that appears when someone is waiting for a PvP match.",
+   "link": "#app/prefs",
+   "stepsPhone": [
+    "Settings → Prefs → Advanced Prefs → PvP alerts."
+   ],
+   "stepsDesktop": [
+    "Settings → Prefs → Advanced Prefs → PvP alerts."
+   ],
+   "settings": true,
+   "tab": "Prefs",
+   "path": "Settings → Prefs → Advanced Prefs → PvP alerts",
+   "keywords": [
+    "mute pvp alerts"
+   ]
+  },
+  {
+   "id": "settings-prefs-signal-ticker",
+   "title": "Signal Ticker",
+   "section": "Settings",
+   "answer": "Signal Ticker: Shows or hides the scrolling Bitcoin price, block height and news headlines.",
+   "link": "#app/prefs",
+   "stepsPhone": [
+    "Settings → Prefs → Advanced Prefs → Signal Ticker → Show Ticker."
+   ],
+   "stepsDesktop": [
+    "Settings → Prefs → Advanced Prefs → Signal Ticker → Show Ticker."
+   ],
+   "settings": true,
+   "tab": "Prefs",
+   "path": "Settings → Prefs → Advanced Prefs → Signal Ticker → Show Ticker",
+   "keywords": [
+    "signal ticker"
+   ]
+  },
+  {
+   "id": "settings-prefs-autoplay-videos",
+   "title": "Autoplay Videos",
+   "section": "Settings",
+   "answer": "Autoplay Videos: Starts Timechain TV video immediately when you tune in.",
+   "link": "#app/prefs",
+   "stepsPhone": [
+    "Settings → Prefs → Advanced Prefs → Timechain TV."
+   ],
+   "stepsDesktop": [
+    "Settings → Prefs → Advanced Prefs → Timechain TV."
+   ],
+   "settings": true,
+   "tab": "Prefs",
+   "path": "Settings → Prefs → Advanced Prefs → Timechain TV",
+   "keywords": [
+    "autoplay videos"
+   ]
+  },
+  {
+   "id": "settings-prefs-persistent-remote",
+   "title": "Persistent Remote",
+   "section": "Settings",
+   "answer": "Persistent Remote: Keeps the Timechain TV remote open by default.",
+   "link": "#app/prefs",
+   "stepsPhone": [
+    "Settings → Prefs → Advanced Prefs → Timechain TV."
+   ],
+   "stepsDesktop": [
+    "Settings → Prefs → Advanced Prefs → Timechain TV."
+   ],
+   "settings": true,
+   "tab": "Prefs",
+   "path": "Settings → Prefs → Advanced Prefs → Timechain TV",
+   "keywords": [
+    "persistent remote"
+   ]
+  },
+  {
+   "id": "settings-prefs-keyboard-shortcuts-gestures",
+   "title": "Keyboard Shortcuts & Gestures",
+   "section": "Settings",
+   "answer": "Keyboard Shortcuts & Gestures: Reference list of keyboard shortcuts and mobile gestures.",
+   "link": "#app/prefs",
+   "stepsPhone": [
+    "Settings → Prefs → Advanced Prefs → Keyboard Shortcuts & Gestures."
+   ],
+   "stepsDesktop": [
+    "Settings → Prefs → Advanced Prefs → Keyboard Shortcuts & Gestures."
+   ],
+   "settings": true,
+   "tab": "Prefs",
+   "path": "Settings → Prefs → Advanced Prefs → Keyboard Shortcuts & Gestures",
+   "keywords": [
+    "keyboard shortcuts & gestures"
+   ]
+  },
+  {
+   "id": "settings-lock-security-email-verification",
+   "title": "Email Verification",
+   "section": "Settings",
+   "answer": "Email Verification: Shows whether your email is verified and lets you send a verification email.",
+   "link": "#app/security",
+   "stepsPhone": [
+    "Settings → Lock → Email Verification."
+   ],
+   "stepsDesktop": [
+    "Settings → Lock → Email Verification."
+   ],
+   "settings": true,
+   "tab": "Lock (Security)",
+   "path": "Settings → Lock → Email Verification",
+   "keywords": [
+    "email verification"
+   ]
+  },
+  {
+   "id": "settings-lock-security-two-factor-authentication",
+   "title": "Two-Factor Authentication",
+   "section": "Settings",
+   "answer": "Two-Factor Authentication: Adds a phone verification step to sign-in, or disables it. Requires a verified email.",
+   "link": "#app/security",
+   "stepsPhone": [
+    "Settings → Lock → Two-Factor Authentication."
+   ],
+   "stepsDesktop": [
+    "Settings → Lock → Two-Factor Authentication."
+   ],
+   "settings": true,
+   "tab": "Lock (Security)",
+   "path": "Settings → Lock → Two-Factor Authentication",
+   "keywords": [
+    "two-factor authentication"
+   ]
+  },
+  {
+   "id": "settings-lock-security-authenticator-app",
+   "title": "Authenticator App",
+   "section": "Settings",
+   "answer": "Authenticator App: Sets up two-step sign-in with an authenticator app.",
+   "link": "#app/security",
+   "stepsPhone": [
+    "Settings → Lock → Authenticator App."
+   ],
+   "stepsDesktop": [
+    "Settings → Lock → Authenticator App."
+   ],
+   "settings": true,
+   "tab": "Lock (Security)",
+   "path": "Settings → Lock → Authenticator App",
+   "keywords": [
+    "authenticator app"
+   ]
+  },
+  {
+   "id": "settings-lock-security-session",
+   "title": "Session",
+   "section": "Settings",
+   "answer": "Session: Shows your last sign-in and the inactivity timeout.",
+   "link": "#app/security",
+   "stepsPhone": [
+    "Settings → Lock → Session."
+   ],
+   "stepsDesktop": [
+    "Settings → Lock → Session."
+   ],
+   "settings": true,
+   "tab": "Lock (Security)",
+   "path": "Settings → Lock → Session",
+   "keywords": [
+    "session"
+   ]
+  },
+  {
+   "id": "settings-lock-security-blocked-users",
+   "title": "Blocked Users",
+   "section": "Settings",
+   "answer": "Blocked Users: Lists blocked players and lets you Unblock them.",
+   "link": "#app/security",
+   "stepsPhone": [
+    "Settings → Lock → Advanced Security → Blocked Users."
+   ],
+   "stepsDesktop": [
+    "Settings → Lock → Advanced Security → Blocked Users."
+   ],
+   "settings": true,
+   "tab": "Lock (Security)",
+   "path": "Settings → Lock → Advanced Security → Blocked Users",
+   "keywords": [
+    "blocked users",
+    "unblock"
+   ]
+  },
+  {
+   "id": "settings-lock-security-danger-zone",
+   "title": "Danger Zone",
+   "section": "Settings",
+   "answer": "Danger Zone: Another place to start deleting your account.",
+   "link": "#app/security",
+   "stepsPhone": [
+    "Settings → Lock → Advanced Security → Danger Zone → Delete account."
+   ],
+   "stepsDesktop": [
+    "Settings → Lock → Advanced Security → Danger Zone → Delete account."
+   ],
+   "settings": true,
+   "tab": "Lock (Security)",
+   "path": "Settings → Lock → Advanced Security → Danger Zone → Delete account",
+   "keywords": [
+    "danger zone"
+   ]
+  },
+  {
+   "id": "settings-stats-nacho-tix-your-stats",
+   "title": "Your Stats",
+   "section": "Settings",
+   "answer": "Your Stats: Shows your personal learning and activity stats. See Profile stats below.",
+   "link": "#app/badges",
+   "stepsPhone": [
+    "Settings → Stats/Nacho/Tix → Your Stats."
+   ],
+   "stepsDesktop": [
+    "Settings → Stats/Nacho/Tix → Your Stats."
+   ],
+   "settings": true,
+   "tab": "Stats/Nacho/Tix",
+   "path": "Settings → Stats/Nacho/Tix → Your Stats",
+   "keywords": [
+    "your stats"
+   ]
+  },
+  {
+   "id": "settings-stats-nacho-tix-buy-streak-freezes",
+   "title": "Buy Streak Freezes",
+   "section": "Settings",
+   "answer": "Buy Streak Freezes: Buy streak protection with Orange Tickets.",
+   "link": "#app/badges",
+   "stepsPhone": [
+    "Settings → Stats/Nacho/Tix → Buy Streak Freezes."
+   ],
+   "stepsDesktop": [
+    "Settings → Stats/Nacho/Tix → Buy Streak Freezes."
+   ],
+   "settings": true,
+   "tab": "Stats/Nacho/Tix",
+   "path": "Settings → Stats/Nacho/Tix → Buy Streak Freezes",
+   "keywords": [
+    "buy streak freezes"
+   ]
+  },
+  {
+   "id": "settings-stats-nacho-tix-badges-progress",
+   "title": "Badges & Progress",
+   "section": "Settings",
+   "answer": "Badges & Progress: Shows your badges and progress toward more.",
+   "link": "#app/badges",
+   "stepsPhone": [
+    "Settings → Stats/Nacho/Tix → Badges & Progress."
+   ],
+   "stepsDesktop": [
+    "Settings → Stats/Nacho/Tix → Badges & Progress."
+   ],
+   "settings": true,
+   "tab": "Stats/Nacho/Tix",
+   "path": "Settings → Stats/Nacho/Tix → Badges & Progress",
+   "keywords": [
+    "badges & progress"
+   ]
+  },
+  {
+   "id": "settings-stats-nacho-tix-pinned-badge-chat-flair",
+   "title": "Pinned Badge / Chat Flair",
+   "section": "Settings",
+   "answer": "Pinned Badge / Chat Flair: Shows equipped cosmetics; Change → lets you pick others. Also shows Profile Frame and Nacho Skin when active.",
+   "link": "#app/badges",
+   "stepsPhone": [
+    "Settings → Stats/Nacho/Tix → Your Cosmetics."
+   ],
+   "stepsDesktop": [
+    "Settings → Stats/Nacho/Tix → Your Cosmetics."
+   ],
+   "settings": true,
+   "tab": "Stats/Nacho/Tix",
+   "path": "Settings → Stats/Nacho/Tix → Your Cosmetics",
+   "keywords": [
+    "pinned badge / chat flair"
+   ]
+  },
+  {
+   "id": "settings-stats-nacho-tix-name-your-buck",
+   "title": "Name Your Buck",
+   "section": "Settings",
+   "answer": "Name Your Buck: Give your own Nacho a nickname, then use Save.",
+   "link": "#app/badges",
+   "stepsPhone": [
+    "Settings → Stats/Nacho/Tix → Name Your Buck."
+   ],
+   "stepsDesktop": [
+    "Settings → Stats/Nacho/Tix → Name Your Buck."
+   ],
+   "settings": true,
+   "tab": "Stats/Nacho/Tix",
+   "path": "Settings → Stats/Nacho/Tix → Name Your Buck",
+   "keywords": [
+    "name your buck",
+    "name my nacho"
+   ]
+  },
+  {
+   "id": "settings-stats-nacho-tix-nacho-s-story-and-closet",
+   "title": "Nacho's Story and Closet",
+   "section": "Settings",
+   "answer": "Nacho's Story and Closet: Read the next story chapter and change Nacho's outfit.",
+   "link": "#app/badges",
+   "stepsPhone": [
+    "Settings → Stats/Nacho/Tix, in the Nacho section."
+   ],
+   "stepsDesktop": [
+    "Settings → Stats/Nacho/Tix, in the Nacho section."
+   ],
+   "settings": true,
+   "tab": "Stats/Nacho/Tix",
+   "path": "Settings → Stats/Nacho/Tix, in the Nacho section",
+   "keywords": [
+    "nacho's story and closet"
+   ]
+  },
+  {
+   "id": "settings-stats-nacho-tix-sticker-book",
+   "title": "Sticker Book",
+   "section": "Settings",
+   "answer": "Sticker Book: Shows your sticker collection.",
+   "link": "#app/badges",
+   "stepsPhone": [
+    "Settings → Stats/Nacho/Tix → Sticker Book."
+   ],
+   "stepsDesktop": [
+    "Settings → Stats/Nacho/Tix → Sticker Book."
+   ],
+   "settings": true,
+   "tab": "Stats/Nacho/Tix",
+   "path": "Settings → Stats/Nacho/Tix → Sticker Book",
+   "keywords": [
+    "sticker book"
+   ]
+  },
+  {
+   "id": "settings-stats-nacho-tix-orange-tickets-referrals",
+   "title": "Orange Tickets & Referrals",
+   "section": "Settings",
+   "answer": "Orange Tickets & Referrals: Shows your tickets, ways to earn them and your invite link.",
+   "link": "#app/badges",
+   "stepsPhone": [
+    "Settings → Stats/Nacho/Tix → Orange Tickets & Referrals."
+   ],
+   "stepsDesktop": [
+    "Settings → Stats/Nacho/Tix → Orange Tickets & Referrals."
+   ],
+   "settings": true,
+   "tab": "Stats/Nacho/Tix",
+   "path": "Settings → Stats/Nacho/Tix → Orange Tickets & Referrals",
+   "keywords": [
+    "orange tickets & referrals"
+   ]
+  },
+  {
+   "id": "settings-stats-nacho-tix-export-my-data",
+   "title": "Export My Data",
+   "section": "Settings",
+   "answer": "Export My Data: Downloads a copy of your data.",
+   "link": "#app/badges",
+   "stepsPhone": [
+    "Settings → Stats/Nacho/Tix → Advanced Stats → Your Data → Export My Data."
+   ],
+   "stepsDesktop": [
+    "Settings → Stats/Nacho/Tix → Advanced Stats → Your Data → Export My Data."
+   ],
+   "settings": true,
+   "tab": "Stats/Nacho/Tix",
+   "path": "Settings → Stats/Nacho/Tix → Advanced Stats → Your Data → Export My Data",
+   "keywords": [
+    "export my data"
+   ]
+  },
+  {
+   "id": "settings-stats-nacho-tix-delete-my-account",
+   "title": "Delete My Account",
+   "section": "Settings",
+   "answer": "Delete My Account: Starts account deletion.",
+   "link": "#app/badges",
+   "stepsPhone": [
+    "Settings → Stats/Nacho/Tix → Advanced Stats → Your Data → Delete My Account."
+   ],
+   "stepsDesktop": [
+    "Settings → Stats/Nacho/Tix → Advanced Stats → Your Data → Delete My Account."
+   ],
+   "settings": true,
+   "tab": "Stats/Nacho/Tix",
+   "path": "Settings → Stats/Nacho/Tix → Advanced Stats → Your Data → Delete My Account",
+   "keywords": [
+    "delete my account"
+   ]
+  }
+ ],
+ "learnChannels": [
+  {
+   "id": "learn-whitepaper",
+   "title": "Whitepaper",
+   "category": "Properties Layer 1",
+   "link": "#whitepaper"
+  },
+  {
+   "id": "learn-decentralized-censorship-resistant",
+   "title": "Decentralized, Censorship-Resistant",
+   "category": "Properties Layer 1",
+   "link": "#decentralized"
+  },
+  {
+   "id": "learn-scarce-unforgeable",
+   "title": "Scarce, Unforgeable",
+   "category": "Properties Layer 1",
+   "link": "#scarce"
+  },
+  {
+   "id": "learn-secure-fungible",
+   "title": "Secure, Fungible",
+   "category": "Properties Layer 1",
+   "link": "#secure"
+  },
+  {
+   "id": "learn-money-deflationary",
+   "title": "Money, Deflationary",
+   "category": "Properties Layer 1",
+   "link": "#money"
+  },
+  {
+   "id": "learn-peaceful-neutral",
+   "title": "Peaceful, Neutral",
+   "category": "Properties Layer 1",
+   "link": "#peaceful"
+  },
+  {
+   "id": "learn-dominant-recognizable",
+   "title": "Dominant, Recognizable",
+   "category": "Properties Layer 1",
+   "link": "#dominant"
+  },
+  {
+   "id": "learn-organic-empowering",
+   "title": "Organic, Empowering",
+   "category": "Properties Layer 1",
+   "link": "#organic"
+  },
+  {
+   "id": "learn-supranational-lindy",
+   "title": "Supranational, Lindy",
+   "category": "Properties Layer 1",
+   "link": "#supranational"
+  },
+  {
+   "id": "learn-programmable-interoperable",
+   "title": "Programmable, Interoperable",
+   "category": "Properties Layer 1",
+   "link": "#programmable"
+  },
+  {
+   "id": "learn-use-cases",
+   "title": "Use Cases",
+   "category": "Properties Layer 1",
+   "link": "#use-cases"
+  },
+  {
+   "id": "learn-maximalism",
+   "title": "Maximalism",
+   "category": "Experienced Topics",
+   "link": "#maximalism"
+  },
+  {
+   "id": "learn-problems-of-money",
+   "title": "Problems of Money",
+   "category": "Experienced Topics",
+   "link": "#problems-of-money"
+  },
+  {
+   "id": "learn-self-custody-security",
+   "title": "Self-Custody & Security",
+   "category": "Experienced Topics",
+   "link": "#self-custody"
+  },
+  {
+   "id": "learn-privacy-non-kyc",
+   "title": "Privacy & Non-KYC",
+   "category": "Experienced Topics",
+   "link": "#privacy-nonkyc"
+  },
+  {
+   "id": "learn-nodes",
+   "title": "Nodes",
+   "category": "Experienced Topics",
+   "link": "#nodes"
+  },
+  {
+   "id": "learn-mining",
+   "title": "Mining",
+   "category": "Experienced Topics",
+   "link": "#mining"
+  },
+  {
+   "id": "learn-pow-vs-pos",
+   "title": "PoW vs PoS",
+   "category": "Experienced Topics",
+   "link": "#pow-vs-pos"
+  },
+  {
+   "id": "learn-energy",
+   "title": "Energy",
+   "category": "Experienced Topics",
+   "link": "#energy"
+  },
+  {
+   "id": "learn-difficulty-adjustment",
+   "title": "Difficulty Adjustment",
+   "category": "Experienced Topics",
+   "link": "#difficulty-adjustment"
+  },
+  {
+   "id": "learn-lightning-layer-2",
+   "title": "Lightning (Layer 2)",
+   "category": "Experienced Topics",
+   "link": "#layer-2-lightning"
+  },
+  {
+   "id": "learn-fedi-ark-layer-2",
+   "title": "Fedi & Ark (Layer 2)",
+   "category": "Experienced Topics",
+   "link": "#fedi-ark"
+  },
+  {
+   "id": "learn-chaumian-mints-ecash",
+   "title": "Chaumian Mints & Ecash",
+   "category": "Experienced Topics",
+   "link": "#chaumian-mints"
+  },
+  {
+   "id": "learn-ctv-bip-119-covenants",
+   "title": "CTV (BIP-119) & Covenants",
+   "category": "Experienced Topics",
+   "link": "#ctv-covenants"
+  },
+  {
+   "id": "learn-extension-blocks",
+   "title": "Extension Blocks",
+   "category": "Experienced Topics",
+   "link": "#extension-blocks"
+  },
+  {
+   "id": "learn-opcodes-simplicity",
+   "title": "Opcodes & Simplicity",
+   "category": "Experienced Topics",
+   "link": "#op-codes"
+  },
+  {
+   "id": "learn-bitvm",
+   "title": "BitVM",
+   "category": "Experienced Topics",
+   "link": "#bitvm"
+  },
+  {
+   "id": "learn-sidechains-layer-3",
+   "title": "Sidechains (Layer 3)",
+   "category": "Experienced Topics",
+   "link": "#layer-3-sidechains"
+  },
+  {
+   "id": "learn-stablecoins",
+   "title": "Stablecoins",
+   "category": "Experienced Topics",
+   "link": "#stablecoins"
+  },
+  {
+   "id": "learn-smart-contracts",
+   "title": "Smart Contracts",
+   "category": "Experienced Topics",
+   "link": "#smart-contracts"
+  },
+  {
+   "id": "learn-blockchain-timechain",
+   "title": "Blockchain (Timechain)",
+   "category": "Experienced Topics",
+   "link": "#blockchain-timechain"
+  },
+  {
+   "id": "learn-regulation-policy",
+   "title": "Regulation & Policy",
+   "category": "Experienced Topics",
+   "link": "#regulation"
+  },
+  {
+   "id": "learn-cryptography-cypherpunks",
+   "title": "Cryptography & Cypherpunks",
+   "category": "Experienced Topics",
+   "link": "#cryptography"
+  },
+  {
+   "id": "learn-bitcoin-core-source-code",
+   "title": "Bitcoin Core Source Code",
+   "category": "Experienced Topics",
+   "link": "#core-source-code"
+  },
+  {
+   "id": "learn-developers",
+   "title": "Developers",
+   "category": "Experienced Topics",
+   "link": "#developers"
+  },
+  {
+   "id": "learn-investment-strategy",
+   "title": "Investment Strategy",
+   "category": "Experienced Topics",
+   "link": "#investment-strategy"
+  },
+  {
+   "id": "learn-evidence-against-altcoins",
+   "title": "Evidence Against Altcoins",
+   "category": "Experienced Topics",
+   "link": "#evidence-against-alts"
+  },
+  {
+   "id": "learn-consensus",
+   "title": "Consensus",
+   "category": "Experienced Topics",
+   "link": "#consensus"
+  },
+  {
+   "id": "learn-one-stop-shop",
+   "title": "One-Stop Shop",
+   "category": "Resources",
+   "link": "#one-stop-shop"
+  },
+  {
+   "id": "learn-faq-glossary",
+   "title": "FAQ & Glossary",
+   "category": "Resources",
+   "link": "#faq-glossary"
+  },
+  {
+   "id": "learn-nostr",
+   "title": "Nostr",
+   "category": "Resources",
+   "link": "#nostr"
+  },
+  {
+   "id": "learn-misconceptions-fud",
+   "title": "Misconceptions & FUD",
+   "category": "Resources",
+   "link": "#misconceptions-fud"
+  },
+  {
+   "id": "learn-books",
+   "title": "Books",
+   "category": "Resources",
+   "link": "#books"
+  },
+  {
+   "id": "learn-videos",
+   "title": "Videos",
+   "category": "Resources",
+   "link": "#videos"
+  },
+  {
+   "id": "learn-podcasts",
+   "title": "Podcasts",
+   "category": "Resources",
+   "link": "#podcasts"
+  },
+  {
+   "id": "learn-articles-threads",
+   "title": "Articles & Threads",
+   "category": "Resources",
+   "link": "#articles-threads"
+  },
+  {
+   "id": "learn-informational-sites",
+   "title": "Informational Sites",
+   "category": "Resources",
+   "link": "#informational-sites"
+  },
+  {
+   "id": "learn-curriculum",
+   "title": "Curriculum",
+   "category": "Resources",
+   "link": "#curriculum"
+  },
+  {
+   "id": "learn-research-theses",
+   "title": "Research & Theses",
+   "category": "Resources",
+   "link": "#research-theses"
+  },
+  {
+   "id": "learn-games",
+   "title": "Games",
+   "category": "Resources",
+   "link": "#games"
+  },
+  {
+   "id": "learn-music",
+   "title": "Music",
+   "category": "Resources",
+   "link": "#music"
+  },
+  {
+   "id": "learn-movies-tv",
+   "title": "Movies & TV",
+   "category": "Resources",
+   "link": "#movies-tv"
+  },
+  {
+   "id": "learn-hardware",
+   "title": "Hardware",
+   "category": "Resources",
+   "link": "#hardware"
+  },
+  {
+   "id": "learn-poems-stories",
+   "title": "Poems & Stories",
+   "category": "Resources",
+   "link": "#poems-stories"
+  },
+  {
+   "id": "learn-apps-tools",
+   "title": "Apps & Tools",
+   "category": "Resources",
+   "link": "#apps-tools"
+  },
+  {
+   "id": "learn-diy-projects",
+   "title": "DIY Projects",
+   "category": "Resources",
+   "link": "#projects-diy"
+  },
+  {
+   "id": "learn-art-inspiration",
+   "title": "Art & Inspiration",
+   "category": "Resources",
+   "link": "#art-inspiration"
+  },
+  {
+   "id": "learn-graphics",
+   "title": "Graphics",
+   "category": "Resources",
+   "link": "#graphics"
+  },
+  {
+   "id": "learn-charts",
+   "title": "Charts",
+   "category": "Resources",
+   "link": "#charts"
+  },
+  {
+   "id": "learn-swag-merch",
+   "title": "Swag & Merch",
+   "category": "Resources",
+   "link": "#swag-merch"
+  },
+  {
+   "id": "learn-jobs-earning-bitcoin",
+   "title": "Jobs & Earning Bitcoin",
+   "category": "Resources",
+   "link": "#jobs-earn"
+  },
+  {
+   "id": "learn-social-media",
+   "title": "Social Media",
+   "category": "Resources",
+   "link": "#social-media"
+  },
+  {
+   "id": "learn-fun-facts",
+   "title": "Fun Facts",
+   "category": "Resources",
+   "link": "#fun-facts"
+  },
+  {
+   "id": "learn-news-adoption",
+   "title": "News & Adoption",
+   "category": "Resources",
+   "link": "#news-adoption"
+  },
+  {
+   "id": "learn-history",
+   "title": "History",
+   "category": "Resources",
+   "link": "#history"
+  },
+  {
+   "id": "learn-international",
+   "title": "International",
+   "category": "Resources",
+   "link": "#international"
+  },
+  {
+   "id": "learn-satoshi-nakamoto",
+   "title": "Satoshi Nakamoto",
+   "category": "Resources",
+   "link": "#satoshi-nakamoto"
+  },
+  {
+   "id": "learn-giga-chad",
+   "title": "Giga Chad",
+   "category": "Resources",
+   "link": "#giga-chad"
+  },
+  {
+   "id": "learn-health",
+   "title": "Health",
+   "category": "Resources",
+   "link": "#health"
+  },
+  {
+   "id": "learn-5-web5",
+   "title": "5️⃣ Web5",
+   "category": "Resources",
+   "link": "#web5"
+  },
+  {
+   "id": "learn-memes-humor",
+   "title": "Memes & Humor",
+   "category": "Resources",
+   "link": "#memes-funny"
+  },
+  {
+   "id": "learn-100-sats",
+   "title": "100 Sats",
+   "category": "Additional Info",
+   "link": "#100_sats"
+  },
+  {
+   "id": "learn-analogies",
+   "title": "Analogies",
+   "category": "Additional Info",
+   "link": "#analogies"
+  },
+  {
+   "id": "learn-austrian-school",
+   "title": "Austrian School",
+   "category": "Additional Info",
+   "link": "#austrian_school_of_economics"
+  },
+  {
+   "id": "learn-bip119",
+   "title": "BIP119",
+   "category": "Additional Info",
+   "link": "#bip119"
+  },
+  {
+   "id": "learn-bitcoin-exam",
+   "title": "Bitcoin Exam",
+   "category": "Additional Info",
+   "link": "#bitcoin_exam"
+  },
+  {
+   "id": "learn-bitcoin-vs-real-estate",
+   "title": "Bitcoin vs Real Estate",
+   "category": "Additional Info",
+   "link": "#bitcoin_vs_real_estate"
+  },
+  {
+   "id": "learn-block-time-block-size",
+   "title": "Block Time & Block Size",
+   "category": "Additional Info",
+   "link": "#block_time-block-size"
+  },
+  {
+   "id": "learn-burn-bitcoin",
+   "title": "Burn Bitcoin",
+   "category": "Additional Info",
+   "link": "#burn_bitcoin"
+  },
+  {
+   "id": "learn-byzantine-generals",
+   "title": "Byzantine Generals",
+   "category": "Additional Info",
+   "link": "#byzantine_generals__problem"
+  },
+  {
+   "id": "learn-chaumian-ecash",
+   "title": "Chaumian Ecash",
+   "category": "Additional Info",
+   "link": "#chaumian_e-cash_and_blind_signatures"
+  },
+  {
+   "id": "learn-coin-mixing-coinjoin",
+   "title": "Coin Mixing & CoinJoin",
+   "category": "Additional Info",
+   "link": "#coin_mixing_coinjoin_coin_control_utxo"
+  },
+  {
+   "id": "learn-cycles",
+   "title": "Cycles",
+   "category": "Additional Info",
+   "link": "#cyles"
+  },
+  {
+   "id": "learn-derivation-path",
+   "title": "Derivation Path",
+   "category": "Additional Info",
+   "link": "#derivation_path"
+  },
+  {
+   "id": "learn-dlcs",
+   "title": "DLCs",
+   "category": "Additional Info",
+   "link": "#discrete_log_contracts__dlcs"
+  },
+  {
+   "id": "learn-dollar-bitcoin-milkshake-theory",
+   "title": "Dollar-Bitcoin Milkshake Theory",
+   "category": "Additional Info",
+   "link": "#dollar-bitcoin_milkshake_theory"
+  },
+  {
+   "id": "learn-dust",
+   "title": "Dust",
+   "category": "Additional Info",
+   "link": "#dust"
+  },
+  {
+   "id": "learn-elevator-pitches",
+   "title": "Elevator Pitches",
+   "category": "Additional Info",
+   "link": "#elevator_pitches"
+  },
+  {
+   "id": "learn-environment-energy",
+   "title": "Environment & Energy",
+   "category": "Additional Info",
+   "link": "#environment___energy"
+  },
+  {
+   "id": "learn-faith-religion",
+   "title": "Faith & Religion",
+   "category": "Additional Info",
+   "link": "#faith___religion"
+  },
+  {
+   "id": "learn-fedimints",
+   "title": "Fedimints",
+   "category": "Additional Info",
+   "link": "#fedimints"
+  },
+  {
+   "id": "learn-feedback-loops",
+   "title": "Feedback Loops",
+   "category": "Additional Info",
+   "link": "#feedback_loops"
+  },
+  {
+   "id": "learn-1-first-principles",
+   "title": "1️⃣ First Principles",
+   "category": "Additional Info",
+   "link": "#1_first_principles"
+  },
+  {
+   "id": "learn-foss",
+   "title": "FOSS",
+   "category": "Additional Info",
+   "link": "#free_and_open_source_software__foss"
+  },
+  {
+   "id": "learn-game-theory",
+   "title": "Game Theory",
+   "category": "Additional Info",
+   "link": "#game_theory"
+  },
+  {
+   "id": "learn-geopolitics",
+   "title": "Geopolitics",
+   "category": "Additional Info",
+   "link": "#geopolitics___macroeconomics"
+  },
+  {
+   "id": "learn-governance",
+   "title": "Governance",
+   "category": "Additional Info",
+   "link": "#governance"
+  },
+  {
+   "id": "learn-ham-radio",
+   "title": "Ham Radio",
+   "category": "Additional Info",
+   "link": "#ham_radio"
+  },
+  {
+   "id": "learn-human-rights",
+   "title": "Human Rights",
+   "category": "Additional Info",
+   "link": "#human_rights__social_justice_and_freedo"
+  },
+  {
+   "id": "learn-incentive-structure",
+   "title": "Incentive Structure",
+   "category": "Additional Info",
+   "link": "#improved_incentive_structure"
+  },
+  {
+   "id": "learn-laws-of-thermodynamics",
+   "title": "Laws of Thermodynamics",
+   "category": "Additional Info",
+   "link": "#laws_of_thermodynamics"
+  },
+  {
+   "id": "learn-lightning-node",
+   "title": "Lightning Node",
+   "category": "Additional Info",
+   "link": "#lightning_node"
+  },
+  {
+   "id": "learn-lindy-effect",
+   "title": "Lindy Effect",
+   "category": "Additional Info",
+   "link": "#lindy_effect"
+  },
+  {
+   "id": "learn-market-cap",
+   "title": "Market Cap",
+   "category": "Additional Info",
+   "link": "#market_cap"
+  },
+  {
+   "id": "learn-math",
+   "title": "Math",
+   "category": "Additional Info",
+   "link": "#math"
+  },
+  {
+   "id": "learn-mathematics",
+   "title": "Mathematics",
+   "category": "Additional Info",
+   "link": "#mathematics"
+  },
+  {
+   "id": "learn-mev",
+   "title": "MEV",
+   "category": "Additional Info",
+   "link": "#mev"
+  },
+  {
+   "id": "learn-0-mining-hashing",
+   "title": "0️⃣ Mining (Hashing)",
+   "category": "Additional Info",
+   "link": "#0_mining__hashing"
+  },
+  {
+   "id": "learn-network-effects",
+   "title": "Network Effects",
+   "category": "Additional Info",
+   "link": "#network_effects"
+  },
+  {
+   "id": "learn-open-source",
+   "title": "Open Source",
+   "category": "Additional Info",
+   "link": "#open_source"
+  },
+  {
+   "id": "learn-oracle",
+   "title": "Oracle",
+   "category": "Additional Info",
+   "link": "#oracle"
+  },
+  {
+   "id": "learn-orange-pilling",
+   "title": "Orange-Pilling",
+   "category": "Additional Info",
+   "link": "#orange-pilling"
+  },
+  {
+   "id": "learn-ordinals",
+   "title": "Ordinals",
+   "category": "Additional Info",
+   "link": "#ordinals"
+  },
+  {
+   "id": "learn-ordinals-block-space",
+   "title": "Ordinals & Block Space",
+   "category": "Additional Info",
+   "link": "#ordinals__nfts_on_bitcoin__and_block_spa"
+  },
+  {
+   "id": "learn-peace-anti-war",
+   "title": "Peace & Anti-War",
+   "category": "Additional Info",
+   "link": "#peace_and_anti-war"
+  },
+  {
+   "id": "learn-philosophy",
+   "title": "Philosophy",
+   "category": "Additional Info",
+   "link": "#philosophy"
+  },
+  {
+   "id": "learn-politics",
+   "title": "Politics",
+   "category": "Additional Info",
+   "link": "#politics"
+  },
+  {
+   "id": "learn-predictions",
+   "title": "Predictions",
+   "category": "Additional Info",
+   "link": "#predictions"
+  },
+  {
+   "id": "learn-public-vs-private-keys",
+   "title": "Public vs Private Keys",
+   "category": "Additional Info",
+   "link": "#public_key_vs_private_key"
+  },
+  {
+   "id": "learn-rbf",
+   "title": "RBF",
+   "category": "Additional Info",
+   "link": "#rbf"
+  },
+  {
+   "id": "learn-risks-threats",
+   "title": "Risks & Threats",
+   "category": "Additional Info",
+   "link": "#risks__threats__attack_vectors__weaknes"
+  },
+  {
+   "id": "learn-rollups",
+   "title": "Rollups",
+   "category": "Additional Info",
+   "link": "#rollups"
+  },
+  {
+   "id": "learn-sats-or-bits",
+   "title": "Sats or Bits?",
+   "category": "Additional Info",
+   "link": "#sats__or__bits"
+  },
+  {
+   "id": "learn-scalability",
+   "title": "Scalability",
+   "category": "Additional Info",
+   "link": "#scalability"
+  },
+  {
+   "id": "learn-sidechains",
+   "title": "Sidechains",
+   "category": "Additional Info",
+   "link": "#sidechains"
+  },
+  {
+   "id": "learn-soft-vs-hard-forks",
+   "title": "Soft vs Hard Forks",
+   "category": "Additional Info",
+   "link": "#soft_vs_hard_forks"
+  },
+  {
+   "id": "learn-softwar",
+   "title": "Softwar",
+   "category": "Additional Info",
+   "link": "#softwar"
+  },
+  {
+   "id": "learn-2-solved-technical-problems",
+   "title": "2️⃣ Solved Technical Problems",
+   "category": "Additional Info",
+   "link": "#2__solved_technical_problems"
+  },
+  {
+   "id": "learn-spv",
+   "title": "SPV",
+   "category": "Additional Info",
+   "link": "#simplified_payment_verification__spv"
+  },
+  {
+   "id": "learn-stratum-v2",
+   "title": "Stratum V2",
+   "category": "Additional Info",
+   "link": "#stratum_v2"
+  },
+  {
+   "id": "learn-submarine-swap",
+   "title": "Submarine Swap",
+   "category": "Additional Info",
+   "link": "#submarine_swap"
+  },
+  {
+   "id": "learn-swaps",
+   "title": "Swaps",
+   "category": "Additional Info",
+   "link": "#swaps"
+  },
+  {
+   "id": "learn-ta-tips",
+   "title": "TA Tips",
+   "category": "Additional Info",
+   "link": "#ta_tips"
+  },
+  {
+   "id": "learn-tail-emission",
+   "title": "Tail Emission",
+   "category": "Additional Info",
+   "link": "#tail_emission"
+  },
+  {
+   "id": "learn-taproot",
+   "title": "Taproot",
+   "category": "Additional Info",
+   "link": "#taproot"
+  },
+  {
+   "id": "learn-taproot-assets",
+   "title": "Taproot Assets",
+   "category": "Additional Info",
+   "link": "#taro"
+  },
+  {
+   "id": "learn-the-future",
+   "title": "The Future",
+   "category": "Additional Info",
+   "link": "#the_future"
+  },
+  {
+   "id": "learn-time",
+   "title": "Time",
+   "category": "Additional Info",
+   "link": "#time"
+  },
+  {
+   "id": "learn-time-preference",
+   "title": "Time Preference",
+   "category": "Additional Info",
+   "link": "#time_preference"
+  },
+  {
+   "id": "learn-toxicity",
+   "title": "Toxicity",
+   "category": "Additional Info",
+   "link": "#toxicity"
+  },
+  {
+   "id": "learn-transaction-fees",
+   "title": "Transaction Fees",
+   "category": "Additional Info",
+   "link": "#transaction_fees"
+  },
+  {
+   "id": "learn-unpopular-opinions",
+   "title": "Unpopular Opinions",
+   "category": "Additional Info",
+   "link": "#unpopular_opinions"
+  },
+  {
+   "id": "learn-utxos",
+   "title": "UTXOs",
+   "category": "Additional Info",
+   "link": "#utxos"
+  },
+  {
+   "id": "learn-vbyte",
+   "title": "vByte",
+   "category": "Additional Info",
+   "link": "#vbyte"
+  },
+  {
+   "id": "learn-free-btc-referral-links",
+   "title": "Free BTC Referral Links",
+   "category": "Referral Links",
+   "link": "#referral-links"
+  }
+ ],
+ "dropped": [
+  "Community Challenge (Live)",
+  "Proof of Walk (Unverified)",
+  "Embers (Unverified)"
+ ]
+}

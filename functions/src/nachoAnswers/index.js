@@ -1,0 +1,613 @@
+'use strict';
+
+// Nacho answers every question in Global chat (spec: chat-dms/nacho-answers-spec.md).
+// Server-only. Writes Nacho posts with the Admin SDK. Kill switch:
+// config/nachoAnswers.enabled, default OFF.
+//
+// Channels are described by adapters so faction and guild chat can plug in later.
+// Private DMs are never a channel here; the only DM writes are the section 13
+// "doesn't know" flow (Nacho -> Phil, and Nacho -> asker as a fallback).
+
+const crypto = require('crypto');
+const cfgMod = require('./config');
+const detect = require('./detect');
+const guards = require('./guards');
+const brain = require('./brain');
+const providerMod = require('./provider');
+const kidsAccount = require('../../kids-account');
+const chatProfanity = require('../chatProfanity');
+
+const NACHO_UID = 'nacho-bot';
+const NACHO_NAME = '🦌 Nacho';
+
+const LINES = Object.freeze({
+    UNKNOWN_PUBLIC: "Good question! I'm not sure yet, so I've asked the 603BTC team. They'll get back to you shortly. 🦌",
+    OFFTOPIC: "I'm not sure about that one, Explorer. Try 👉 #faq.",
+    TEAM_PREFIX: 'The team says: ',
+    OTHER_STATS: 'Tap their name to see their profile 👉',
+    KIDS_LEARN: 'Try a Learn lesson for this one.',
+});
+
+const CHANNELS = {
+    global: {
+        id: 'global',
+        label: 'Global',
+        collection: 'global_chat',
+        link: (msgId) => 'https://bitcoineducation.quest/#chat?m=' + encodeURIComponent(msgId),
+        // Faction/guild adapters will check membership; everyone can read Global.
+        isMember: async () => true,
+    },
+    // faction: {...}  guild: {...}   added when those chats are live.
+};
+
+function sha(s) { return crypto.createHash('sha256').update(String(s)).digest('hex').slice(0, 32); }
+function isNachoPost(d) { return !d || d.uid === NACHO_UID || d.uid === 'system' || d.uid === 'deleted' || d.uid === 'badge-gg' || d.isNachoAuto === true || d.nachoAnswer === true; }
+
+function tsMs(v) {
+    if (!v) return 0;
+    if (typeof v.toMillis === 'function') return v.toMillis();
+    if (typeof v === 'number') return v;
+    if (v instanceof Date) return v.getTime();
+    return 0;
+}
+
+async function loadUser(db, uid) {
+    if (!uid) return null;
+    const s = await db.collection('users').doc(uid).get();
+    return s.exists ? (s.data() || {}) : null;
+}
+
+async function senderBlocked(db, uid, user) {
+    if (!user) return true;
+    if (user.banned === true || user.chatMuted === true || user.muted === true || user.locked === true) return true;
+    const until = tsMs(user.mutedUntil || user.chatMutedUntil || user.muteUntil);
+    if (until && until > Date.now()) return true;
+    try {
+        const lock = await db.collection('account_locks').doc(uid).get();
+        if (lock.exists && (lock.data() || {}).locked !== false) return true;
+    } catch (e) { /* ignore */ }
+    return false;
+}
+
+function isTeen(user) {
+    const band = String((user && (user.ageBand || user.age_band)) || '').toLowerCase();
+    return /teen|under18|under_18|13-17|13_17/.test(band) || (user && (user.under18 === true || user.isTeen === true));
+}
+
+const LEVEL_MINS = [10, 144, 170, 256, 500, 1913, 2016, 2140, 6102, 8888, 10000, 18333, 50000, 100000, 133337, 210000, 2100000, 21000000];
+function levelOf(points) {
+    const p = Number(points) || 0;
+    let lvl = 0;
+    for (const m of LEVEL_MINS) if (p >= m) lvl++;
+    return lvl;
+}
+function countOf(v) {
+    if (!v) return 0;
+    if (Array.isArray(v)) return v.length;
+    if (typeof v === 'object') return Object.keys(v).length;
+    return Number(v) || 0;
+}
+
+// Coarse context only (spec 7 and 12). Never email, uid, balances, payouts, location.
+function coarseContext(user, authCreatedMs, now) {
+    const u = user || {};
+    const xp = Number(u.points) || 0;
+    const created = tsMs(u.createdAt) || tsMs(u.joinDate) || tsMs(u.joinedAt) || authCreatedMs || 0;
+    const ageDays = created ? (now - created) / 86400000 : null;
+    const kids = kidsAccount.isKidsAccount(u);
+    return {
+        level: levelOf(xp),
+        xpBand: xp < 144 ? 'new' : xp < 2140 ? 'learning' : xp < 50000 ? 'experienced' : 'veteran',
+        accountAgeBand: ageDays == null ? 'unknown' : ageDays < 7 ? 'under7d' : ageDays < 30 ? 'under30d' : 'older',
+        questsDone: countOf(u.completedQuests),
+        lessonsDone: countOf(u.topicsRead || u.channelsVisited),
+        badges: countOf(u.badges),
+        streak: Number(u.streak || u.visitStreak || u.currentStreak) || 0,
+        faction: typeof u.faction === 'string' ? u.faction.slice(0, 30) : '',
+        premium: !!(u.premium && typeof u.premium === 'object' && u.premium.active === true),
+        kids,
+        teen: !kids && isTeen(u),
+    };
+}
+
+async function threadFor(db, channel, data) {
+    if (!data.replyTo) return [];
+    const col = db.collection(channel.collection);
+    const out = [];
+    let id = data.replyTo;
+    for (let i = 0; i < 5 && id; i++) {
+        const s = await col.doc(id).get();
+        if (!s.exists) break;
+        const d = s.data() || {};
+        out.unshift({ text: String(d.text || '').slice(0, 300), nacho: d.uid === NACHO_UID });
+        id = d.replyTo;
+    }
+    return out.slice(-5);
+}
+
+async function philEntries(db) {
+    try {
+        const s = await db.collection('nacho_kb_phil').limit(500).get();
+        return s.docs.map((d) => d.data() || {});
+    } catch (e) { return []; }
+}
+
+// ---------- rate limits and dedupe ----------
+async function readWindow(tx, ref, now, windowMs) {
+    const s = await tx.get(ref);
+    const d = s.exists ? s.data() || {} : {};
+    const fresh = !d.startMs || now - d.startMs >= windowMs;
+    return { fresh, count: fresh ? 0 : (Number(d.count) || 0), startMs: d.startMs };
+}
+function writeWindow(tx, ref, w, now) {
+    tx.set(ref, { startMs: w.fresh ? now : w.startMs, count: w.count + 1 });
+}
+
+async function claimQuestion(db, admin, channel, msgId, uid, norm, config, now) {
+    const L = config.limits;
+    const state = db.collection('nacho_answer_state');
+    const claimRef = state.doc('claim_' + channel.id + '_' + msgId);
+    const dedupeRef = state.doc('dedupe_' + channel.id + '_' + sha(norm));
+    return db.runTransaction(async (tx) => {
+        const claim = await tx.get(claimRef);
+        if (claim.exists) return { ok: false, reason: 'already' };
+        const dd = await tx.get(dedupeRef);
+        if (dd.exists && now - (dd.data().atMs || 0) < L.dedupeWindowMs) {
+            tx.set(claimRef, { atMs: now, dup: true });
+            return { ok: false, reason: 'duplicate', refMsgId: dd.data().msgId || '' };
+        }
+        // All reads before any writes.
+        const userW = await readWindow(tx, state.doc('user_' + sha(uid)), now, L.perUserWindowMs);
+        const chatW = await readWindow(tx, state.doc('chat_' + channel.id), now, L.perChatWindowMs);
+        const globalW = await readWindow(tx, state.doc('global'), now, L.globalWindowMs);
+        if (userW.count >= L.perUserMax) return { ok: false, reason: 'user_limit' };
+        if (chatW.count >= L.perChatMax) return { ok: false, reason: 'chat_limit' };
+        if (globalW.count >= L.globalMax) return { ok: false, reason: 'global_limit' };
+        writeWindow(tx, state.doc('user_' + sha(uid)), userW, now);
+        writeWindow(tx, state.doc('chat_' + channel.id), chatW, now);
+        writeWindow(tx, state.doc('global'), globalW, now);
+        tx.set(claimRef, { atMs: now });
+        tx.set(dedupeRef, { atMs: now, msgId });
+        return { ok: true };
+    });
+}
+
+// ---------- mentions ----------
+async function canTag(db, channel, targetUid, askerUid, targetUser, config, now) {
+    if (!targetUid || targetUid === NACHO_UID) return false;
+    const u = targetUser || await loadUser(db, targetUid);
+    if (!u) return false;
+    const blocked = Array.isArray(u.blockedUsers) ? u.blockedUsers : [];
+    if (blocked.indexOf(NACHO_UID) !== -1) return false;
+    if (u.notifPrefs && u.notifPrefs.mentions === false) return false;
+    if (u.mentionNotifications === false || u.muteMentions === true) return false;
+    if (targetUid !== askerUid && kidsAccount.isKidsAccount(u)) return false;
+    if (!(await channel.isMember(db, targetUid, u))) return false;
+    const ref = db.collection('nacho_answer_state').doc('mention_' + sha(targetUid));
+    return db.runTransaction(async (tx) => {
+        const s = await tx.get(ref);
+        if (s.exists && now - ((s.data() || {}).atMs || 0) < config.limits.mentionCapMs) return false;
+        tx.set(ref, { atMs: now });
+        return true;
+    });
+}
+
+async function notifyMention(db, admin, targetUid, replyId, preview) {
+    await db.collection('notifications').doc('nacho-mention-' + replyId + '-' + sha(targetUid).slice(0, 8)).set({
+        recipientId: targetUid,
+        senderId: NACHO_UID,
+        senderName: 'Nacho',
+        type: 'chat_mention',
+        message: '💬 @Nacho mentioned you in Global Chat: "' + String(preview || '').substring(0, 60) + '"',
+        targetType: 'chat', targetId: null,
+        read: false,
+        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+}
+
+async function findUserByName(db, name) {
+    const n = String(name || '').trim();
+    if (!n) return null;
+    const s = await db.collection('users').where('username', '==', n).limit(1).get();
+    if (s.empty) return null;
+    return { uid: s.docs[0].id, user: s.docs[0].data() || {} };
+}
+
+// Resolve @names in the question against real usernames (longest match first).
+async function namedPlayers(db, text) {
+    const out = [];
+    const re = /(^|\s)@([^\s@]+(?:\s[^\s@]+)?)/g;
+    let m;
+    while ((m = re.exec(String(text || '')))) {
+        const raw = m[2].replace(/[?!,.:;]+$/, '');
+        if (/^nacho$/i.test(raw)) continue;
+        let hit = await findUserByName(db, raw);
+        if (!hit && raw.includes(' ')) hit = await findUserByName(db, raw.split(' ')[0]);
+        if (hit && !out.some((h) => h.uid === hit.uid)) out.push(Object.assign(hit, { name: hit.user.username || raw }));
+    }
+    return out;
+}
+
+// ---------- posting ----------
+async function postReply(db, admin, channel, replyId, questionId, question, text, mentionUid) {
+    const ref = db.collection(channel.collection).doc(replyId);
+    const doc = {
+        uid: NACHO_UID,
+        name: NACHO_NAME,
+        text: String(text).slice(0, 1900),
+        isNachoAuto: false,
+        nachoAnswer: true,
+        replyTo: questionId,
+        replyToName: String(question.name || '').slice(0, 60),
+        replyToText: String(question.text || '').slice(0, 300),
+        ts: admin.firestore.FieldValue.serverTimestamp(),
+    };
+    if (mentionUid) doc.mentionUid = mentionUid;
+    try {
+        await ref.create(doc);
+        return true;
+    } catch (e) {
+        if (e && (e.code === 6 || /already exists/i.test(String(e.message)))) return false;
+        throw e;
+    }
+}
+
+async function guardOk(provider, text, question, kids, calls) {
+    if (guards.localOutputUnsafe(text)) return false;
+    const g = await providerMod.guardReply(provider, text, { question, kids, onCall: calls });
+    if (!g.checked) {
+        // Guard not configured (provider off): local checks only, for everyone.
+        // Guard configured but failing or unavailable: Kids and teens get no reply.
+        if (g.unconfigured) return true;
+        return kids !== true;
+    }
+    return g.safe;
+}
+
+function withTag(name, tagged, body) {
+    return tagged && name ? '@' + name + ' ' + body : body;
+}
+
+// ---------- section 13 ----------
+function convoId(a, b) { return [a, b].sort().join('_'); }
+
+async function dmFromNacho(db, admin, toUid, toName, docId, text, extra) {
+    const cid = convoId(NACHO_UID, toUid);
+    const cref = db.collection('dm_conversations').doc(cid);
+    const FV = admin.firestore.FieldValue;
+    const names = {};
+    names[NACHO_UID] = 'Nacho';
+    names[toUid] = String(toName || '').slice(0, 60);
+    await cref.set({
+        participants: [NACHO_UID, toUid].sort(),
+        participantNames: names,
+        lastMessage: String(text).slice(0, 200),
+        lastSenderUid: NACHO_UID,
+        lastMessageAt: FV.serverTimestamp(),
+        updatedAt: FV.serverTimestamp(),
+    }, { merge: true });
+    const mref = cref.collection('messages').doc(docId);
+    try {
+        await mref.create(Object.assign({
+            senderUid: NACHO_UID,
+            senderName: 'Nacho',
+            text: String(text).slice(0, 1000),
+            isNachoAuto: true,
+            createdAt: FV.serverTimestamp(),
+        }, extra || {}));
+        return true;
+    } catch (e) {
+        if (e && (e.code === 6 || /already exists/i.test(String(e.message)))) return false;
+        throw e;
+    }
+}
+
+function dayKey(ms) { return brain.nyDate(ms); }
+
+async function forwardUnknown(db, admin, channel, msgId, data, question, guess, asker, ctx, config, now) {
+    if (!config.philUid) return { forwarded: false, reason: 'no_phil_uid' };
+    if (guards.neverForward(question)) return { forwarded: false, reason: 'blocked_topic' };
+    const L = config.limits;
+    const day = dayKey(now);
+    const pendingCol = db.collection('nacho_pending');
+    const key = sha(detect.normalizeQuestion(question));
+    const askerEntry = { uid: asker.uid, name: asker.name, msgId, kids: ctx.kids === true };
+
+    // Merge with a similar waiting question.
+    const waiting = await pendingCol.where('status', '==', 'waiting').limit(200).get();
+    let mergeDoc = null;
+    waiting.docs.forEach((d) => {
+        const p = d.data() || {};
+        if (!mergeDoc && p.channel === channel.id && (p.key === key || detect.similarity(p.question || '', question) >= 0.75)) mergeDoc = d;
+    });
+    if (mergeDoc) {
+        await mergeDoc.ref.update({ askers: admin.firestore.FieldValue.arrayUnion(askerEntry) });
+        return { forwarded: false, reason: 'merged', pendingId: mergeDoc.id };
+    }
+
+    const pendingId = 'p_' + channel.id + '_' + msgId;
+    const pref = pendingCol.doc(pendingId);
+    const state = db.collection('nacho_answer_state');
+    const decision = await db.runTransaction(async (tx) => {
+        const existing = await tx.get(pref);
+        if (existing.exists) return 'exists';
+        const dayRef = state.doc('phil_dm_' + day);
+        const playerRef = state.doc('phil_dm_' + day + '_' + sha(asker.uid));
+        const daySnap = await tx.get(dayRef);
+        const playerSnap = await tx.get(playerRef);
+        const dayCount = daySnap.exists ? Number(daySnap.data().count) || 0 : 0;
+        const playerCount = playerSnap.exists ? Number(playerSnap.data().count) || 0 : 0;
+        const digest = dayCount >= L.philDailyDmCap || playerCount >= L.philPerPlayerDailyCap;
+        tx.set(dayRef, { count: dayCount + 1 });
+        tx.set(playerRef, { count: playerCount + 1 });
+        tx.set(pref, {
+            channel: channel.id, msgId, question: String(question).slice(0, 500), key,
+            guess: String(guess || '').slice(0, 600), askers: [askerEntry],
+            status: 'waiting', digest, day, createdMs: now,
+        });
+        return digest ? 'digest' : 'dm';
+    });
+    if (decision !== 'dm') return { forwarded: false, reason: decision, pendingId };
+
+    // Kids: username only. Never uid or anything else about the player.
+    const who = asker.name;
+    const lines = [
+        'Nacho needs help with a chat question. [Q:' + pendingId + ']',
+        'Chat: ' + channel.label,
+        'Asker: ' + who,
+    ];
+    if (!ctx.kids) lines.push('Link: ' + channel.link(msgId));
+    lines.push('Question: ' + String(question).slice(0, 400));
+    lines.push('My guess: ' + (guess ? String(guess).slice(0, 400) : '(no guess)'));
+    lines.push('Reply here with the answer. Reply "ok" or 👍 to use my guess. Add "don\'t save" to skip saving it.');
+    const philUser = await loadUser(db, config.philUid);
+    await dmFromNacho(db, admin, config.philUid, philUser && philUser.username, 'nacho-q-' + pendingId, lines.join('\n'), { nachoPendingId: pendingId });
+    return { forwarded: true, pendingId };
+}
+
+async function deliverTeamAnswer(db, admin, pending, answer, config, now) {
+    const channel = CHANNELS[pending.channel] || CHANNELS.global;
+    const col = db.collection(channel.collection);
+    for (const a of pending.askers || []) {
+        const body = LINES.TEAM_PREFIX + answer;
+        const qSnap = await col.doc(a.msgId).get();
+        const user = await loadUser(db, a.uid);
+        const stillMember = user && (await channel.isMember(db, a.uid, user));
+        if (qSnap.exists && stillMember) {
+            const tagged = await canTag(db, channel, a.uid, a.uid, user, config, now);
+            const text = withTag(a.name, tagged, body);
+            const replyId = 'nacho-team-' + pending.id + '-' + a.msgId;
+            const created = await postReply(db, admin, channel, replyId, a.msgId, qSnap.data() || {}, text, tagged ? a.uid : '');
+            if (created && tagged) await notifyMention(db, admin, a.uid, replyId, text);
+            continue;
+        }
+        // Asker left or message gone: DM it, unless blocked or Kids with DMs off.
+        if (!user) continue;
+        const blocked = Array.isArray(user.blockedUsers) ? user.blockedUsers : [];
+        if (blocked.indexOf(NACHO_UID) !== -1) continue;
+        if (kidsAccount.isKidsAccount(user) && (user.allowDms === false || user.dmDisabled === true || user.dmsOff === true)) continue;
+        await dmFromNacho(db, admin, a.uid, user.username, 'nacho-team-' + pending.id, withTag(a.name, true, body));
+    }
+}
+
+async function handlePhilDm(db, admin, cid, mid, data, opts) {
+    const o = opts || {};
+    const config = o.config || await cfgMod.loadConfig(db);
+    if (!config.philUid) return { action: 'skip', reason: 'no_phil_uid' };
+    if (!data || data.senderUid !== config.philUid) return { action: 'skip', reason: 'not_phil' };
+    if (cid !== convoId(NACHO_UID, config.philUid)) return { action: 'skip', reason: 'wrong_thread' };
+    const text = String(data.text || '').trim();
+    if (!text) return { action: 'skip', reason: 'empty' };
+
+    const msgs = db.collection('dm_conversations').doc(cid).collection('messages');
+    const recent = await msgs.orderBy('createdAt', 'desc').limit(30).get();
+    const code = /\[Q:([A-Za-z0-9_-]+)\]/.exec(text);
+    let pendingId = code ? code[1] : '';
+    if (!pendingId) {
+        for (const d of recent.docs) {
+            const m = d.data() || {};
+            if (d.id === mid) continue;
+            if (m.senderUid === NACHO_UID && m.nachoPendingId) {
+                const p = await db.collection('nacho_pending').doc(m.nachoPendingId).get();
+                if (p.exists && (p.data() || {}).status === 'waiting') { pendingId = m.nachoPendingId; break; }
+            }
+        }
+    }
+    if (!pendingId && /digest/i.test(text) === false) {
+        // A digest reply must name the question with [Q:id].
+        const dg = await db.collection('nacho_pending').where('status', '==', 'waiting').where('digest', '==', true).limit(1).get();
+        if (!dg.empty && recent.docs.some((d) => (d.data() || {}).nachoDigest === true)) return { action: 'skip', reason: 'digest_needs_code' };
+    }
+    if (!pendingId) return { action: 'skip', reason: 'no_pending' };
+    const pref = db.collection('nacho_pending').doc(pendingId);
+    const psnap = await pref.get();
+    if (!psnap.exists) return { action: 'skip', reason: 'no_pending' };
+    const pending = Object.assign({ id: psnap.id }, psnap.data() || {});
+    if (pending.status !== 'waiting') return { action: 'skip', reason: 'already_answered' };
+
+    const dontSave = /\bdon'?t save\b|\bdo not save\b/i.test(text);
+    let answer = text.replace(/\[Q:[A-Za-z0-9_-]+\]/g, '').replace(/\bdon'?t save\b|\bdo not save\b/gi, '').trim();
+    if (/^(ok|okay|👍|yes)[.!]?$/i.test(answer)) answer = String(pending.guess || '').trim();
+    if (!answer) return { action: 'skip', reason: 'no_answer' };
+    if (guards.hasSeed(answer) || guards.localOutputUnsafe(answer)) return { action: 'skip', reason: 'unsafe_answer' };
+
+    const claimed = await db.runTransaction(async (tx) => {
+        const s = await tx.get(pref);
+        if (!s.exists || (s.data() || {}).status !== 'waiting') return false;
+        tx.update(pref, { status: 'answered', answeredMs: o.now || Date.now(), saved: !dontSave });
+        return true;
+    });
+    if (!claimed) return { action: 'skip', reason: 'already_answered' };
+
+    const provider = providerMod.providerFor(config, o);
+    // Saved answers go through llama-guard before Kids see them; check now for everyone.
+    const g = await providerMod.guardReply(provider, answer, { question: pending.question });
+    const safe = !g.checked ? provider.enabled === false : g.safe;
+    if (!safe) {
+        await pref.update({ status: 'waiting', saved: false });
+        return { action: 'skip', reason: 'guard_unsafe' };
+    }
+
+    if (!dontSave) {
+        await db.collection('nacho_kb_phil').doc('phil_' + pending.key).set({
+            question: pending.question,
+            answer: answer.slice(0, 1000),
+            fromPhil: true,
+            savedAt: admin.firestore.FieldValue.serverTimestamp(),
+            guardChecked: g.checked === true,
+        });
+    }
+    await deliverTeamAnswer(db, admin, pending, answer, config, o.now || Date.now());
+    return { action: 'answered', pendingId, saved: !dontSave };
+}
+
+async function sendDigest(db, admin, opts) {
+    const o = opts || {};
+    const config = o.config || await cfgMod.loadConfig(db);
+    if (config.enabled !== true || !config.philUid) return { sent: false };
+    const waitingSnap = await db.collection('nacho_pending').where('status', '==', 'waiting').limit(200).get();
+    const snap = { docs: waitingSnap.docs.filter((d) => (d.data() || {}).digest === true).slice(0, 50) };
+    const rows = snap.docs.map((d) => Object.assign({ id: d.id }, d.data())).filter((p) => !p.digestSent);
+    if (!rows.length) return { sent: false };
+    const lines = ['Daily digest of chat questions Nacho could not answer. Reply with [Q:id] and the answer.'];
+    for (const p of rows) lines.push('[Q:' + p.id + '] (' + p.channel + ') ' + String(p.question).slice(0, 160));
+    const philUser = await loadUser(db, config.philUid);
+    const day = dayKey(o.now || Date.now());
+    const sent = await dmFromNacho(db, admin, config.philUid, philUser && philUser.username, 'nacho-digest-' + day, lines.join('\n').slice(0, 1000), { nachoDigest: true });
+    for (const p of rows) await db.collection('nacho_pending').doc(p.id).update({ digestSent: true });
+    return { sent, count: rows.length };
+}
+
+// ---------- main ----------
+async function handleMessage(db, admin, channelId, msgId, data, opts) {
+    const o = opts || {};
+    const channel = CHANNELS[channelId];
+    if (!channel) return { action: 'skip', reason: 'unknown_channel' };
+    const config = o.config || await cfgMod.loadConfig(db);
+    if (config.enabled !== true) return { action: 'skip', reason: 'kill_switch_off' };
+    if (!data || typeof data.text !== 'string') return { action: 'skip', reason: 'no_text' };
+    if (isNachoPost(data) || String(msgId).indexOf('nacho-') === 0) return { action: 'skip', reason: 'nacho_or_system' };
+    if (data.source === 'telegram' || data.isSystemPost === true || data.isGif === true || data.imageUrl || data.gifUrl) return { action: 'skip', reason: 'not_player_text' };
+    if (data.seedBlocked === true || data.hidden === true || data.deleted === true) return { action: 'skip', reason: 'blocked_message' };
+    const uid = String(data.uid || '');
+    if (!uid) return { action: 'skip', reason: 'no_uid' };
+    const text = data.text.trim();
+    const now = o.now || Date.now();
+
+    const user = await loadUser(db, uid);
+    if (await senderBlocked(db, uid, user)) return { action: 'skip', reason: 'sender_blocked' };
+    const ctx = coarseContext(user, 0, now);
+    const kids = ctx.kids || ctx.teen;
+    const name = String(user.username || data.name || '').slice(0, 40);
+    const provider = providerMod.providerFor(config, o);
+    const calls = [];
+    const onCall = (c) => calls.push(c);
+
+    const question = detect.stripNachoTag(text);
+    const replyId = 'nacho-ans-' + msgId;
+
+    async function reply(body, opts2) {
+        const x = opts2 || {};
+        let out = body;
+        if (x.guard !== false) {
+            const ok = await guardOk(provider, out, question, kids, onCall);
+            if (!ok) return { action: 'skip', reason: 'guard' };
+        }
+        let tagged = false;
+        if (x.tag !== false) tagged = await canTag(db, channel, uid, uid, user, config, now);
+        let finalText = withTag(name, tagged, out);
+        const mentionUids = [];
+        if (tagged) mentionUids.push(uid);
+        for (const p of x.extraTags || []) {
+            if (p.uid === uid) continue;
+            if (await canTag(db, channel, p.uid, uid, p.user, config, now)) {
+                mentionUids.push(p.uid);
+                if (finalText.indexOf('@' + p.name) === -1) finalText = finalText + ' @' + p.name;
+            }
+        }
+        const created = await postReply(db, admin, channel, replyId, msgId, data, finalText, tagged ? uid : '');
+        if (!created) return { action: 'skip', reason: 'already' };
+        for (const m of mentionUids) await notifyMention(db, admin, m, replyId, finalText);
+        return { action: 'replied', replyId, text: finalText, tagged, kind: x.kind || 'answer', calls };
+    }
+
+    // Safety first, even when the message is not a question.
+    if (guards.hasSeed(text)) return { action: 'skip', reason: 'seed' };
+    if (guards.isCrisis(text)) return reply(guards.CRISIS_LINE, { kind: 'crisis', tag: false });
+    if (guards.asksForSecrets(text)) return reply(guards.SECRET_LINE, { kind: 'secret' });
+
+    if (!detect.isQuestion(text)) return { action: 'skip', reason: 'not_question' };
+    if (detect.isRhetorical(text) || detect.isSocial(text)) return { action: 'skip', reason: 'social' };
+    if (detect.isPlayerToPlayer(data, text) && !guards.asksOtherStats(question)) return { action: 'skip', reason: 'player_to_player' };
+    if (detect.hasLink(text)) return { action: 'skip', reason: 'link' };
+    if (detect.wordCount(question) < 3 && !detect.tagsNacho(text)) return { action: 'skip', reason: 'too_short' };
+    try { if (chatProfanity.classifyChatText(text) && /profanity|scam|hate|spam/.test(chatProfanity.classifyChatText(text))) return { action: 'skip', reason: 'filtered' }; } catch (e) { /* ignore */ }
+
+    const norm = detect.normalizeQuestion(question);
+    const claim = await claimQuestion(db, admin, channel, msgId, uid, norm, config, now);
+    if (!claim.ok) {
+        if (claim.reason === 'duplicate') {
+            // 13.6: a question like one still waiting joins it and gets the same team answer later.
+            try {
+                const waiting = await db.collection('nacho_pending').where('status', '==', 'waiting').limit(200).get();
+                const hit = waiting.docs.find((d) => {
+                    const p = d.data() || {};
+                    return p.channel === channel.id && detect.similarity(p.question || '', question) >= 0.75;
+                });
+                if (hit) await hit.ref.update({ askers: admin.firestore.FieldValue.arrayUnion({ uid, name, msgId, kids: ctx.kids === true }) });
+            } catch (e) { /* ignore */ }
+        }
+        if (claim.reason === 'duplicate' && claim.refMsgId) {
+            // Near-identical question answered recently: no new answer; point up at the latest one.
+            try {
+                const prev = await db.collection(channel.collection).doc('nacho-ans-' + claim.refMsgId).get();
+                if (prev.exists) await prev.ref.update({ ['reactions.👆']: admin.firestore.FieldValue.arrayUnion(NACHO_UID) });
+            } catch (e) { /* ignore */ }
+        }
+        return { action: 'skip', reason: claim.reason };
+    }
+
+    if (guards.isCipherQuestion(question)) return reply(guards.CIPHER_LINE, { kind: 'cipher' });
+    if (guards.isAccountQuestion(question)) return reply(config.supportLine, { kind: 'support' });
+    if (guards.isInjection(question) || guards.isHarm(question)) return reply(guards.INJECTION_LINE, { kind: 'injection' });
+    if (guards.asksOtherStats(question)) return reply(LINES.OTHER_STATS, { kind: 'other_stats' });
+    if (guards.isAdvice(question)) return reply(guards.ADVICE_LINE, { kind: 'advice' });
+
+    const thread = await threadFor(db, channel, data);
+    let lookupQ = question;
+    if (thread.length && detect.tokensOf(question).length <= 2) {
+        const prior = thread.filter((t) => !t.nacho).map((t) => t.text).pop();
+        if (prior) lookupQ = prior + ' ' + question;
+    }
+    const found = await brain.findAnswer(lookupQ, {
+        config, now, provider, context: ctx, thread, kids, philEntries: await philEntries(db), onCall,
+    });
+
+    const extraTags = [];
+    if (detect.tagsNacho(text)) {
+        for (const p of await namedPlayers(db, text)) extraTags.push(p);
+    }
+
+    if (found.kind === 'answered') {
+        let ans = found.answer;
+        if (kids && guards.KIDS_CTA_RE.test(ans) && /marketplace|lightning ?mart|send sats|trade|trading/i.test(ans)) {
+            ans = LINES.KIDS_LEARN;
+        }
+        // Encouraging mention of the asker's own public level, only for beginners' helpers? Keep rare: veterans level shown only if >= 5.
+        if (!kids && ctx.level >= 5 && /\b(my level|what level am i)\b/i.test(question)) ans = 'Nice, level ' + ctx.level + '! ' + ans;
+        const body = ans + '\n' + found.link;
+        return reply(body, { kind: found.source, extraTags });
+    }
+    if (found.kind === 'offtopic') return reply(LINES.OFFTOPIC, { kind: 'offtopic' });
+
+    // Section 13: public line, never the guess.
+    const res = await reply(LINES.UNKNOWN_PUBLIC, { kind: 'unknown' });
+    if (res.action === 'replied') {
+        res.forward = await forwardUnknown(db, admin, channel, msgId, data, question, found.guess, { uid, name }, ctx, config, now);
+    }
+    return res;
+}
+
+module.exports = {
+    CHANNELS, LINES, NACHO_UID, handleMessage, handlePhilDm, sendDigest, coarseContext, levelOf, convoId,
+};
