@@ -33,6 +33,11 @@ window.showBuddyFinder = function() {
     }).catch(function() { _showFreshBuddyForm(); });
 };
 
+var BUDDY_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
+function buddyIdOk(v) { return typeof v === 'string' && BUDDY_ID_RE.test(v); }
+window._buddyIdOk = buddyIdOk;
+function _buddyEsc(v) { return typeof escapeHtml === 'function' ? escapeHtml(String(v == null ? '' : v)) : String(v == null ? '' : v).replace(/[&<>"']/g, ''); }
+
 function _showExistingMatch(matchDoc, myUid) {
     var m = matchDoc.data();
     var isUser1 = m.user1.uid === myUid;
@@ -55,23 +60,36 @@ function _showExistingMatch(matchDoc, myUid) {
 
     html += '<div style="padding:16px;background:rgba(34,197,94,0.08);border:1px solid rgba(34,197,94,0.2);border-radius:14px;margin-bottom:16px;">';
     html += '<div style="display:flex;align-items:center;gap:12px;margin-bottom:10px;">';
-    html += '<div style="width:48px;height:48px;border-radius:50%;background:rgba(34,197,94,0.15);border:2px solid rgba(34,197,94,0.3);display:flex;align-items:center;justify-content:center;font-size:1.3rem;flex-shrink:0;">' + (buddy.username ? buddy.username.charAt(0).toUpperCase() : '?') + '</div>';
-    html += '<div><div style="font-weight:800;color:var(--heading);font-size:1rem;">@' + (buddy.username || 'User') + '</div>';
-    html += '<div style="font-size:0.75rem;color:var(--text-muted);">' + (buddy.goal === 'teach' ? '🎓 Teacher' : '📖 Learner') + ' · ' + (buddy.level || 'beginner').charAt(0).toUpperCase() + (buddy.level || 'beginner').slice(1) + '</div></div>';
+    html += '<div style="width:48px;height:48px;border-radius:50%;background:rgba(34,197,94,0.15);border:2px solid rgba(34,197,94,0.3);display:flex;align-items:center;justify-content:center;font-size:1.3rem;flex-shrink:0;">' + _buddyEsc(buddy.username ? String(buddy.username).charAt(0).toUpperCase() : '?') + '</div>';
+    html += '<div><div style="font-weight:800;color:var(--heading);font-size:1rem;">@' + _buddyEsc(buddy.username || 'User') + '</div>';
+    html += '<div style="font-size:0.75rem;color:var(--text-muted);">' + (buddy.goal === 'teach' ? '🎓 Teacher' : '📖 Learner') + ' · ' + _buddyEsc(String(buddy.level || 'beginner').charAt(0).toUpperCase() + String(buddy.level || 'beginner').slice(1)) + '</div></div>';
     html += '</div>';
-    if (buddy.intro) html += '<div style="font-size:0.8rem;color:var(--text);font-style:italic;padding:8px 0;border-top:1px solid rgba(34,197,94,0.15);">"' + buddy.intro + '"</div>';
+    if (buddy.intro) html += '<div style="font-size:0.8rem;color:var(--text);font-style:italic;padding:8px 0;border-top:1px solid rgba(34,197,94,0.15);">"' + _buddyEsc(buddy.intro) + '"</div>';
     html += '</div>';
 
     html += '<div style="font-size:0.75rem;color:var(--text-muted);text-align:center;margin-bottom:16px;">Your role: ' + (me.goal === 'teach' ? '🎓 Teacher' : '📖 Learner') + '</div>';
 
     // Action buttons
-    html += '<button onclick="document.getElementById(\'buddyFinderOverlay\').remove();if(typeof openDM===\'function\')openDM(\'' + buddy.uid + '\',\'' + (buddy.username || 'User').replace(/[\\'"]/g, '') + '\')" style="width:100%;padding:14px;background:var(--accent);color:#fff;border:none;border-radius:12px;font-weight:800;font-size:0.95rem;cursor:pointer;font-family:inherit;margin-bottom:8px;">💬 Open Conversation</button>';
-    html += '<button onclick="_rerollBuddy(\'' + matchDoc.id + '\')" id="rerollBtn" style="width:100%;padding:12px;background:none;border:1px solid rgba(239,68,68,0.3);border-radius:12px;color:#ef4444;font-size:0.85rem;font-weight:700;cursor:pointer;font-family:inherit;margin-bottom:8px;">🔄 Find a New Buddy</button>';
+    html += '<button data-buddy-action="message" style="width:100%;padding:14px;background:var(--accent);color:#fff;border:none;border-radius:12px;font-weight:800;font-size:0.95rem;cursor:pointer;font-family:inherit;margin-bottom:8px;">💬 Open Conversation</button>';
+    html += '<button data-buddy-action="reroll" id="rerollBtn" style="width:100%;padding:12px;background:none;border:1px solid rgba(239,68,68,0.3);border-radius:12px;color:#ef4444;font-size:0.85rem;font-weight:700;cursor:pointer;font-family:inherit;margin-bottom:8px;">🔄 Find a New Buddy</button>';
     html += '<div style="text-align:center;font-size:0.65rem;color:var(--text-faint);margin-bottom:12px;">This will unmatch you and put you back in the pool</div>';
     html += '<button onclick="document.getElementById(\'buddyFinderOverlay\').remove()" style="width:100%;padding:8px;background:none;border:1px solid var(--border);border-radius:10px;color:var(--text-faint);font-size:0.8rem;cursor:pointer;font-family:inherit;">Close</button>';
     html += '</div>';
 
     overlay.innerHTML = html;
+    var _buddyUid = String(buddy.uid || ''), _buddyName = String(buddy.username || 'User'), _matchId = String(matchDoc.id || '');
+    overlay.addEventListener('click', function(ev) {
+        var t = ev.target;
+        var el = t && t.closest ? t.closest('[data-buddy-action]') : null;
+        if (!el || !overlay.contains(el)) return;
+        var act = el.getAttribute('data-buddy-action');
+        if (act === 'message' && buddyIdOk(_buddyUid)) {
+            overlay.remove();
+            if (typeof openDM === 'function') openDM(_buddyUid, _buddyName);
+        } else if (act === 'reroll' && buddyIdOk(_matchId)) {
+            _rerollBuddy(_matchId);
+        }
+    });
     document.body.appendChild(overlay);
 }
 
@@ -648,11 +666,14 @@ function _checkBuddyNachoReply(convoId, recipientUid, recipientName) {
                     setTimeout(function() {
                         _db.collection('dm_conversations').doc(convoId).collection('messages').add(nachoMsg)
                             .then(function() {
-                                // Update conversation metadata
+                                // Update conversation metadata. The rules require lastSenderUid
+                                // to be the writer whenever lastMessage changes.
+                                var me = auth.currentUser;
+                                if (!me) return;
                                 _db.collection('dm_conversations').doc(convoId).set({
                                     lastMessage: answer.substring(0, 100),
                                     lastMessageTime: firebase.firestore.FieldValue.serverTimestamp(),
-                                    lastSenderUid: auth.currentUser ? auth.currentUser.uid : 'system'
+                                    lastSenderUid: me.uid
                                 }, { merge: true });
                                 console.log('[BUDDY] Nacho answered in buddy DM:', convoId);
                             }).catch(function(e) { console.error('[BUDDY] Nacho reply failed:', e); });
@@ -687,6 +708,215 @@ setTimeout(function() {
         }
     }).catch(function() {});
 }, 15000); // Run 15s after page load
+
+// ---- Nacho daily Buddy Pool promo ----
+// Once per local calendar day, Nacho shows a speech bubble advertising the
+// Find a Bitcoin Buddy pool, with a button that opens the Buddy Pool directly
+// (window.showBuddyFinder). The time is random: on the day's first check a
+// target is picked 90 s to 10 min ahead and saved, so reloads keep the same
+// target and never show it early or twice. If the target passes while the page
+// is closed, hidden, or Nacho is busy, it shows at the next check instead.
+// Client-side only: localStorage, no Firestore reads or writes.
+var NACHO_BUDDY_PROMO_KEY = 'btc_nacho_buddy_promo_daily';
+var NACHO_BUDDY_PROMO_MIN_MS = 90 * 1000;
+var NACHO_BUDDY_PROMO_MAX_MS = 10 * 60 * 1000;
+var NACHO_BUDDY_PROMO_RETRY_MS = 30 * 1000;
+var NACHO_BUDDY_PROMO_START_MS = 20 * 1000;
+var _nachoBuddyPromoTimer = null;
+
+function _nbpDayKey(now) {
+    var d = new Date(now);
+    function p(n) { return (n < 10 ? '0' : '') + n; }
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+}
+
+function _nbpRead(storage) {
+    if (!storage || typeof storage.getItem !== 'function') return null;
+    var raw;
+    try { raw = storage.getItem(NACHO_BUDDY_PROMO_KEY); } catch (e) { return null; }
+    if (typeof raw !== 'string' || !raw) return null;
+    try {
+        var o = JSON.parse(raw);
+        if (!o || typeof o !== 'object' || Array.isArray(o)) return null;
+        if (typeof o.day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(o.day)) return null;
+        if (typeof o.target !== 'number' || !isFinite(o.target)) return null;
+        return { day: o.day, target: o.target, shown: o.shown === true };
+    } catch (e) { return null; }
+}
+
+// Returns true only if the state was saved (no saved state = never show, so a
+// blocked localStorage can't make the promo repeat on every reload).
+function _nbpWrite(storage, state) {
+    if (!storage || typeof storage.setItem !== 'function') return false;
+    try {
+        storage.setItem(NACHO_BUDDY_PROMO_KEY, JSON.stringify(state));
+        return storage.getItem(NACHO_BUDDY_PROMO_KEY) === JSON.stringify(state);
+    } catch (e) { return false; }
+}
+
+function _nbpPickTarget(now, rng) {
+    var r = typeof rng === 'function' ? rng() : Math.random();
+    if (typeof r !== 'number' || !isFinite(r)) r = 0.5;
+    if (r < 0) r = 0;
+    if (r >= 1) r = 0.999999;
+    return now + NACHO_BUDDY_PROMO_MIN_MS + Math.floor(r * (NACHO_BUDDY_PROMO_MAX_MS - NACHO_BUDDY_PROMO_MIN_MS));
+}
+
+// Pure-ish planner. status: 'skip' (shown today, or state can't be saved),
+// 'wait' (before today's random target), or 'due'.
+function nachoBuddyPromoPlan(now, rng, storage) {
+    var day = _nbpDayKey(now);
+    var state = _nbpRead(storage);
+    if (!state || state.day !== day) {
+        state = { day: day, target: _nbpPickTarget(now, rng), shown: false };
+        if (!_nbpWrite(storage, state)) return { status: 'skip', delayMs: 0, state: state, reason: 'storage' };
+    }
+    if (state.shown) return { status: 'skip', delayMs: 0, state: state };
+    if (now < state.target) return { status: 'wait', delayMs: state.target - now, state: state };
+    return { status: 'due', delayMs: 0, state: state };
+}
+
+function nachoBuddyPromoHtml() {
+    return '<div id="nachoBuddyPromo" style="line-height:1.6;">' +
+        '\ud83e\udd1d Want to learn Bitcoin with a friend?<br><br>' +
+        'The <strong style="color:#f7931a;">Find a Bitcoin Buddy</strong> pool matches you with another Bitcoiner for a 1-on-1 chat. Come meet your buddy! \ud83e\udd8c\ud83e\udde1<br><br>' +
+        '<button type="button" id="nachoBuddyPromoBtn" style="width:100%;padding:10px;background:#f7931a;color:#000;border:none;border-radius:8px;font-weight:700;cursor:pointer;font-size:0.9rem;font-family:inherit;touch-action:manipulation;">\ud83e\udd1d Open the Buddy Pool</button>' +
+        '</div>';
+}
+
+function _nbpSignedIn() {
+    try {
+        if (typeof firebase === 'undefined' || !firebase.auth) return false;
+        var u = firebase.auth().currentUser;
+        return !!(u && !u.isAnonymous);
+    } catch (e) { return false; }
+}
+
+// Why the promo can't show right now (null = it can).
+function _nbpBlockedReason() {
+    if (typeof document === 'undefined') return 'nodoc';
+    if (document.visibilityState === 'hidden') return 'hidden-tab';
+    if (!_nbpSignedIn()) return 'guest';
+    if (typeof window.showBuddyFinder !== 'function') return 'no-opener';
+    var c = document.getElementById('nacho-container');
+    var bubble = document.getElementById('nacho-bubble');
+    var textEl = document.getElementById('nacho-text');
+    if (!c || !bubble || !textEl) return 'no-nacho';
+    if (c.classList.contains('hidden') || c.classList.contains('nacho-suspended')) return 'nacho-hidden';
+    if (window._nachoBusy || window._nachoMode) return 'busy';
+    if (window._nachoDirectLinkCooldown && Date.now() < window._nachoDirectLinkCooldown) return 'direct-link';
+    var questModal = document.getElementById('questModal');
+    if (questModal && questModal.classList.contains('open')) return 'quest';
+    if (document.getElementById('buddyFinderOverlay')) return 'buddy-open';
+    if (bubble.getAttribute('data-trivia') === '1') return 'trivia';
+    if (bubble.classList.contains('show') && bubble.getAttribute('data-interactive') === 'true') return 'interactive';
+    var inp = document.getElementById('nachoInput');
+    if (inp && document.activeElement === inp) return 'typing';
+    return null;
+}
+
+// Button handler: close Nacho's bubble, then open the Buddy Pool directly.
+function openBuddyPoolFromNachoPromo(e) {
+    if (e && typeof e.stopPropagation === 'function') e.stopPropagation();
+    try { if (typeof window.hideBubble === 'function') window.hideBubble(true); } catch (err) {}
+    try {
+        var bubble = document.getElementById('nacho-bubble');
+        if (bubble) { bubble.classList.remove('show'); bubble.removeAttribute('data-interactive'); }
+    } catch (err) {}
+    if (typeof window.showBuddyFinder !== 'function') return false;
+    try {
+        // Don't stack a second copy if the Buddy Pool is already open.
+        var old = document.getElementById('buddyFinderOverlay');
+        if (old && old.parentNode) old.parentNode.removeChild(old);
+        window.showBuddyFinder();
+        return true;
+    } catch (err) { return false; }
+}
+window.openBuddyPoolFromNachoPromo = openBuddyPoolFromNachoPromo;
+
+function _nbpRender() {
+    var bubble = document.getElementById('nacho-bubble');
+    var textEl = document.getElementById('nacho-text');
+    if (!bubble || !textEl) return false;
+    textEl.innerHTML = nachoBuddyPromoHtml();
+    bubble.setAttribute('data-interactive', 'true');
+    bubble.classList.add('show');
+    if (typeof window.clearNachoBubbleTimeout === 'function') window.clearNachoBubbleTimeout();
+    var btn = document.getElementById('nachoBuddyPromoBtn');
+    if (btn && typeof btn.addEventListener === 'function') {
+        btn.addEventListener('click', openBuddyPoolFromNachoPromo);
+        ['mousedown', 'touchstart', 'touchend'].forEach(function(evt) {
+            btn.addEventListener(evt, function(ev) { if (ev && ev.stopPropagation) ev.stopPropagation(); });
+        });
+    }
+    if (typeof window._nachoPlaceBubble === 'function') { try { window._nachoPlaceBubble(); } catch (e) {} }
+    return !!btn;
+}
+
+function _nbpSchedule(ms) {
+    if (_nachoBuddyPromoTimer) clearTimeout(_nachoBuddyPromoTimer);
+    _nachoBuddyPromoTimer = setTimeout(nachoBuddyPromoTick, Math.max(1000, ms));
+    if (_nachoBuddyPromoTimer && typeof _nachoBuddyPromoTimer.unref === 'function') _nachoBuddyPromoTimer.unref();
+}
+
+// One check. opts (tests): { now, rng, storage }. Returns the outcome string.
+function nachoBuddyPromoTick(opts) {
+    opts = opts || {};
+    var now = typeof opts.now === 'number' ? opts.now : Date.now();
+    var storage = opts.storage || (function() { try { return window.localStorage; } catch (e) { return null; } })();
+    var plan = nachoBuddyPromoPlan(now, opts.rng || Math.random, storage);
+    if (plan.status === 'skip') {
+        if (plan.reason === 'storage') {
+            if (_nachoBuddyPromoTimer) { clearTimeout(_nachoBuddyPromoTimer); _nachoBuddyPromoTimer = null; }
+            return 'skip-storage';
+        }
+        // Already shown today: check again shortly after the next local midnight
+        // (covers a tab left open overnight).
+        var midnight = new Date(now);
+        midnight.setHours(24, 0, 0, 0);
+        _nbpSchedule(midnight.getTime() - now + NACHO_BUDDY_PROMO_START_MS);
+        return 'skip-shown';
+    }
+    if (plan.status === 'wait') {
+        _nbpSchedule(plan.delayMs);
+        return 'wait';
+    }
+    var blocked = _nbpBlockedReason();
+    if (blocked) {
+        _nbpSchedule(NACHO_BUDDY_PROMO_RETRY_MS);
+        return 'blocked-' + blocked;
+    }
+    // Mark shown before drawing so a second tab or a reload can't repeat it.
+    var st = plan.state;
+    st.shown = true;
+    if (!_nbpWrite(storage, st)) return 'skip-storage';
+    if (!_nbpRender()) return 'render-failed';
+    // Check again shortly after the next local midnight (tab left open overnight).
+    var midnight = new Date(now);
+    midnight.setHours(24, 0, 0, 0);
+    _nbpSchedule(midnight.getTime() - now + NACHO_BUDDY_PROMO_START_MS);
+    return 'shown';
+}
+
+window._nachoDailyBuddyPromo = {
+    KEY: NACHO_BUDDY_PROMO_KEY,
+    MIN_MS: NACHO_BUDDY_PROMO_MIN_MS,
+    MAX_MS: NACHO_BUDDY_PROMO_MAX_MS,
+    dayKey: _nbpDayKey,
+    plan: nachoBuddyPromoPlan,
+    html: nachoBuddyPromoHtml,
+    tick: nachoBuddyPromoTick,
+    open: openBuddyPoolFromNachoPromo
+};
+
+if (typeof document !== 'undefined') {
+    _nbpSchedule(NACHO_BUDDY_PROMO_START_MS);
+    if (typeof document.addEventListener === 'function') {
+        document.addEventListener('visibilitychange', function() {
+            if (document.visibilityState !== 'hidden') nachoBuddyPromoTick();
+        });
+    }
+}
 
 console.log('[BUDDY] Bitcoin Buddy matching system loaded (with Nacho DM support)');
 })();

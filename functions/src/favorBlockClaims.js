@@ -35,6 +35,7 @@
 
 const crypto = require('crypto');
 const payoutMsat = require('./payoutMsat');
+const monthlyBudget = require('./monthlySatsBudget');
 
 const BLOCKS_PER_EPOCH = 5;
 const EPOCH_POT_SATS = 21000;
@@ -118,6 +119,8 @@ const MESSAGES = Object.freeze({
     not_winner: 'Only the player who found this block can claim it.',
     amount_invalid: 'This block needs a manual check before it can be paid.',
     account_blocked: 'This account cannot claim sats right now.',
+    age_18_required: "Confirm you're 18+ to earn sats.",
+    unavailable: 'Try again later.',
     step_up_required: 'Confirm it is you to claim this block.',
     manual_review: 'This block is set aside for a manual check. Your sats are safe.',
     already_paid: 'This block was already paid.',
@@ -127,6 +130,7 @@ const MESSAGES = Object.freeze({
     uid_daily_cap: 'You reached today\'s claim limit. Claim the rest tomorrow.',
     site_daily_cap: 'Today\'s Favor payouts are used up. Try again tomorrow.',
     monthly_cap: 'This month\'s Favor payout budget is used up. Your block is saved.',
+    monthly_budget: 'This month\'s sats payouts are all used up, or there isn\'t enough left for this claim. Your block is saved.',
     wallet_low: 'The prize wallet is being refilled. Your block is saved; try again later.',
     wallet_unavailable: 'The prize wallet did not answer. Your block is saved; try again later.',
     bad_invoice: 'Could not get a valid invoice from your Lightning address. Your block is saved.',
@@ -608,7 +612,12 @@ function createBlockClaimService(deps) {
             }
 
             const gate = await deps.accountGate(uid, context);
-            if (!gate || !gate.ok) refuse('account_blocked', { gate: gate && gate.code });
+            if (!gate || !gate.ok) {
+                if (gate && gate.code === 'unavailable') refuse('unavailable');
+                // Sats need a confirmed 18+ answer. The block stays saved; nothing is reserved.
+                if (gate && gate.code === 'age_18_required') refuse('age_18_required', { reason: gate.reason || '', userMessage: gate.error || '' });
+                refuse('account_blocked', { gate: gate && gate.code });
+            }
 
             // Fresh 2FA when the account has 2FA on (no-op otherwise).
             try { await deps.stepUp(context, data); }
@@ -662,6 +671,13 @@ function createBlockClaimService(deps) {
             const feeLimitMsat = routeFeeLimitMsat(net);
             const reservedMsat = payoutMsat.reserveSpendMsat(net, feeLimitMsat);
             counterKeys = { day: dayKey(nowMs), month: monthKey(nowMs) };
+            // Hard monthly sats budget shared with the faucet. Catch-up epochs
+            // 1-8 are outside it. A failed ledger read fails closed.
+            let budgetPre = null;
+            if (!catchUp) {
+                try { budgetPre = await monthlyBudget.prepare(db, nowMs); }
+                catch (e) { refuse('unavailable'); }
+            }
             const uidDayRef = db.collection('sf_claim_counters').doc('uid_' + uidHash(uid) + '_' + counterKeys.day);
             const siteDayRef = db.collection('sf_claim_counters').doc('site_' + counterKeys.day);
             const monthRef = db.collection('sf_claim_counters').doc('month_' + counterKeys.month);
@@ -675,6 +691,7 @@ function createBlockClaimService(deps) {
                 const sd = await t.get(siteDayRef);
                 const md = await t.get(budgetRef);
                 const hd = await t.get(haltRef);
+                const sharedSnap = budgetPre ? await t.get(monthlyBudget.budgetRef(db, budgetPre.monthKey)) : null;
                 if (hd.exists && (hd.data() || {}).halted === true) refuse('fee_halt');
                 const rj = await t.get(rejectRef);
                 if (rj.exists) refuse('review_rejected');
@@ -702,6 +719,8 @@ function createBlockClaimService(deps) {
                     feeLimitMsatFn: routeFeeLimitMsat,
                 }, catchUp);
                 if (capCode) refuse(capCode);
+                const sharedPlan = budgetPre ? monthlyBudget.reserveIn(t, db, budgetPre, sharedSnap, amount) : null;
+                if (sharedPlan && !sharedPlan.ok) refuse('monthly_budget');
                 const rec = {
                     epoch: ids.epoch, block: ids.block, uid: uid, amount: amount,
                     frozenLn: row.frozenLn, status: 'paying', payingAtMs: nowMs,
@@ -710,6 +729,7 @@ function createBlockClaimService(deps) {
                     reservedMsat: reservedMsat, netSats: net,
                 };
                 if (!cur) rec.createdAtMs = nowMs;
+                if (sharedPlan) { rec.sharedBudgetMonth = budgetPre.monthKey; sharedPlan.write(); }
                 t.set(claimRef, rec, { merge: true });
                 t.set(uidDayRef, payoutMsat.addReserved(ud.exists ? ud.data() : null, amount, reservedMsat, nowMs), { merge: true });
                 t.set(siteDayRef, payoutMsat.addReserved(sd.exists ? sd.data() : null, amount, reservedMsat, nowMs), { merge: true });
@@ -731,6 +751,8 @@ function createBlockClaimService(deps) {
                     const sd = await t.get(siteDayRef);
                     const md = await t.get(budgetRef);
                     const cur = c.exists ? (c.data() || {}) : {};
+                    const sharedMonth = String(cur.sharedBudgetMonth || '');
+                    const sharedRel = sharedMonth ? await t.get(monthlyBudget.budgetRef(db, sharedMonth)) : null;
                     if (cur.status !== 'paying') return;
                     const strikes = Number(cur.attempts) || 0;
                     const toReview = !!review || strikes >= cfg.maxAttempts;
@@ -743,6 +765,7 @@ function createBlockClaimService(deps) {
                     t.set(uidDayRef, payoutMsat.releaseReserved(ud.exists ? ud.data() : null, amount, giveBack), { merge: true });
                     t.set(siteDayRef, payoutMsat.releaseReserved(sd.exists ? sd.data() : null, amount, giveBack), { merge: true });
                     t.set(budgetRef, payoutMsat.releaseReserved(md.exists ? md.data() : null, amount, giveBack), { merge: true });
+                    if (sharedRel) monthlyBudget.releaseIn(t, db, sharedMonth, sharedRel, amount);
                 });
                 reserved = false;
                 refuse(code, extra);
@@ -882,7 +905,7 @@ function createBlockClaimService(deps) {
         } catch (e) {
             const code = e instanceof ClaimRefusal ? e.code : 'pay_failed';
             if (!(e instanceof ClaimRefusal)) console.error('[sfclaim] unexpected', e && e.message);
-            if (['uid_daily_cap', 'site_daily_cap', 'monthly_cap', 'catch_up_ceiling'].indexOf(code) !== -1) {
+            if (['uid_daily_cap', 'site_daily_cap', 'monthly_cap', 'monthly_budget', 'catch_up_ceiling'].indexOf(code) !== -1) {
                 await alertOnce('cap_' + code, 'Favor payout cap hit: ' + code.replace(/_/g, ' ') +
                     ' on epoch ' + (ids && ids.epoch) + ' block ' + (ids && ids.block) + '.', { epoch: ids && ids.epoch, block: ids && ids.block, cap: code });
             }
@@ -893,7 +916,12 @@ function createBlockClaimService(deps) {
             }
             const quiet = NO_AUDIT_CODES.indexOf(code) !== -1 || (code === 'rate_limited' && e && e.extra && e.extra.quiet);
             if (!quiet) await audit(Object.assign({}, base, { type: 'refused', code: code, detail: (e && e.extra) || {}, ms: now() - t0 }));
-            return { success: false, code: code, error: MESSAGES[code] || MESSAGES.pay_failed };
+            const out = { success: false, code: code, error: MESSAGES[code] || MESSAGES.pay_failed };
+            if (code === 'age_18_required') {
+                out.reason = (e && e.extra && e.extra.reason) || 'unconfirmed';
+                if (e && e.extra && e.extra.userMessage) out.error = e.extra.userMessage;
+            }
+            return out;
         }
     }
 
@@ -1033,9 +1061,12 @@ function createBlockClaimService(deps) {
                     db.collection('sf_claim_counters').doc(cur.budget === CATCH_UP_COUNTER_ID ? CATCH_UP_COUNTER_ID : 'month_' + cur.counterMonth)];
                 const snaps = [];
                 for (let i = 0; i < refs.length; i++) snaps.push(await t.get(refs[i]));
+                const sharedMonth = String(cur.sharedBudgetMonth || '');
+                const sharedRel = sharedMonth ? await t.get(monthlyBudget.budgetRef(db, sharedMonth)) : null;
                 refs.forEach(function (r, i) {
                     t.set(r, payoutMsat.releaseReserved(snaps[i].exists ? snaps[i].data() : null, amt, giveBack), { merge: true });
                 });
+                if (sharedRel) monthlyBudget.releaseIn(t, db, sharedMonth, sharedRel, amt);
             }
             const patch = { status: 'claimable', reviewReleased: true, reviewReleasedAtMs: now(), reviewReleasedBy: by,
                 releasedFrom: before, payingAtMs: null, needsReview: false };

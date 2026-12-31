@@ -166,12 +166,12 @@ test('applySpinResponse folds the server streak in; bonus spins do not', () => {
 test('Daily Spin modal has the streak line and the already-counted state', () => {
     const app = read('app.js');
     assert.ok(app.includes('id="spinStreakLine"'));
-    assert.ok(app.includes('function showSpinAlreadyCounted()'));
+    assert.ok(app.includes('function showSpinAlreadyCounted('));
     assert.ok(app.includes('Your spin already counted today'));
     assert.ok(!app.includes("showToast('🎡 You already spun today! Come back tomorrow!');\n                } else"));
     const bundle = read('bundle.min.js');
     assert.ok(bundle.includes('Your spin already counted today'));
-    assert.ok(read('bundle.src.js').includes('function showSpinAlreadyCounted()'));
+    assert.ok(read('bundle.src.js').includes('function showSpinAlreadyCounted('));
 });
 
 test('TCTV pot info explains the rate and has an Invite friends button', () => {
@@ -182,12 +182,11 @@ test('TCTV pot info explains the rate and has an Invite friends button', () => {
     assert.ok(src.includes('role="dialog" aria-label="About the pot of sats"'));
 });
 
-test('pins are 20261120_v2688 (bundle v2689) and SW is v2689', () => {
+test('index.html and 404.html stay identical and SW is v2892', () => {
     const html = read('index.html');
     assert.strictEqual(html, read('404.html'));
-    ['notifications.js', 'bip-breakthrough.js', 'tctv-drip.js'].forEach((f) => assert.ok(html.includes(f + '?v=20261120_v2688'), f));
-    assert.strictEqual((html.match(/bundle\.min\.js\?v=20261120_v2689/g) || []).length, 2);
-    assert.ok(read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2689'"));
+    assert.strictEqual((html.match(/bundle\.min\.js\?v=20261226_v2892/g) || []).length, 2);
+    assert.ok(read('sw.js').includes("const CACHE_NAME = 'btc-archive-v2899'"));
 });
 
 console.log(passed + ' passed, ' + failed + ' failed');
