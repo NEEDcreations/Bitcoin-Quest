@@ -52,8 +52,10 @@ if [ -e "$OUT_ABS" ] && { [ ! -d "$OUT_ABS" ] || [ -L "$OUT_ABS" ]; }; then
   exit 1
 fi
 if [ -d "$OUT_ABS" ] && [ -n "$(ls -A "$OUT_ABS")" ]; then
-  if ! grep -qxE 'built [0-9a-f]{7,40}' "$OUT_ABS/staging-build.txt" 2>/dev/null; then
-    echo "REFUSING: OUT '$OUT_ABS' is not empty and has no staging-build.txt marker from an earlier build; not deleting it." >&2
+  # The marker lives beside OUT (OUT.bq-staging-marker), never inside it, so it
+  # is not uploaded. An older build's staging-build.txt inside OUT still counts.
+  if ! grep -qxE 'built [0-9a-f]{7,40}' "$OUT_ABS.bq-staging-marker" 2>/dev/null && ! grep -qxE 'built [0-9a-f]{7,40}' "$OUT_ABS/staging-build.txt" 2>/dev/null; then
+    echo "REFUSING: OUT '$OUT_ABS' is not empty and has no marker from an earlier build; not deleting it." >&2
     exit 1
   fi
 fi
@@ -63,6 +65,15 @@ cat > "$CFG" <<'JSON'
 JSON
 rm -rf "$OUT"; mkdir -p "$OUT"
 tar -C "$SRC" --exclude=./out --exclude=./_site --exclude='./.?*' --exclude='*/.?*' --exclude=functions --exclude=workers --exclude=scripts --exclude=tests --exclude=docs --exclude=node_modules --exclude='*.sh' --exclude='*.md' --exclude='*.py' --exclude='*.rules' --exclude='*.bak*' --exclude=firebase.json --exclude='firebase.*.json' --exclude=firestore.indexes.json --exclude=CNAME -cf - . | tar -C "$OUT" -xf -
+
+# Publish only files the site serves (scripts/hosting-allowlist.py). Drops
+# *.src, bundle.src.js, tools/, githooks/, dev/, reports, drafts and legacy
+# files that the tar excludes above missed.
+ALLOW_TMP=$(mktemp -d /tmp/bq-staging-allow.XXXXXX)
+python3 "$(dirname "$(realpath "$0")")/hosting-allowlist.py" "$OUT" "$ALLOW_TMP/site"
+find "$OUT" -mindepth 1 -delete
+cp -a "$ALLOW_TMP/site/." "$OUT/"
+rm -rf "$ALLOW_TMP"
 
 # Hidden-file excludes drop dot-directories. Re-copy Digital Asset Links so a
 # staging TWA origin can serve /.well-known/assetlinks.json.
@@ -172,5 +183,6 @@ if [ "${STAGING_TURNSTILE_TEST_SITEKEY:-}" = "1" ]; then
 fi
 printf 'User-agent: *\nDisallow: /\n' > $OUT/robots.txt
 printf '/*\n  X-Robots-Tag: noindex, nofollow\n' > $OUT/_headers
-echo "built $(git -C $SRC rev-parse --short HEAD)" > $OUT/staging-build.txt
-cat $OUT/staging-build.txt
+rm -f "$OUT/staging-build.txt"
+echo "built $(git -C $SRC rev-parse --short HEAD)" > "$OUT.bq-staging-marker"
+cat "$OUT.bq-staging-marker"

@@ -19,6 +19,9 @@ echo "🔍 Syntax check..."
 node -e "new Function(require('fs').readFileSync('bundle.js','utf8'))" && echo "✅ bundle.js OK"
 echo ""
 
+# Build the allowlisted output that firebase.json hosting serves (_site).
+python3 scripts/hosting-allowlist.py . _site
+
 # Deploy to dev hosting target only (no functions, no git, no CF purge)
 npx firebase deploy \
   --only hosting:dev \

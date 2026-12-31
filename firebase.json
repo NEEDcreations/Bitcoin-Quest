@@ -1,7 +1,7 @@
 {
   "hosting": [
     {
-      "public": ".",
+      "public": "_site",
       "ignore": [
         "firebase.json",
         "firebase.*.json",
@@ -181,10 +181,13 @@
           ]
         }
       ],
-      "target": "prod"
+      "target": "prod",
+      "predeploy": [
+        "python3 \"$PROJECT_DIR/scripts/hosting-allowlist.py\" \"$PROJECT_DIR\" \"$PROJECT_DIR/_site\""
+      ]
     },
     {
-      "public": ".",
+      "public": "_site",
       "ignore": [
         "firebase.json",
         "firebase.*.json",
@@ -235,6 +238,15 @@
         "!.well-known/**"
       ],
       "headers": [
+        {
+          "source": "**",
+          "headers": [
+            {
+              "key": "X-Robots-Tag",
+              "value": "noindex, nofollow"
+            }
+          ]
+        },
         {
           "source": "/**",
           "headers": [
@@ -364,7 +376,10 @@
           ]
         }
       ],
-      "target": "dev"
+      "target": "dev",
+      "predeploy": [
+        "python3 \"$PROJECT_DIR/scripts/hosting-allowlist.py\" \"$PROJECT_DIR\" \"$PROJECT_DIR/_site\""
+      ]
     }
   ],
   "functions": {
