@@ -84,6 +84,9 @@ async function guardReply(provider, text, opts) {
             ],
         });
         if (o.onCall) o.onCall({ model: MODELS.GUARD, ms: Date.now() - started });
+        // Workers AI may return llama-guard as { response: { safe, categories } }.
+        const structured = res && (res.response && typeof res.response === 'object' && !Array.isArray(res.response) ? res.response : null);
+        if (structured && typeof structured.safe === 'boolean') return { safe: structured.safe === true, checked: true };
         const verdict = textOf(res).trim().toLowerCase();
         if (!verdict) return { safe: false, checked: false };
         return { safe: /^safe\b/.test(verdict) && !/unsafe/.test(verdict), checked: true };

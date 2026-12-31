@@ -37,3 +37,20 @@ Output JSON: per model, counts of right / not_sure / wrong, latency p50 and p95,
 
 ## Cost estimate notes
 Cost uses token estimates (about 900 input + 120 output tokens per answer call, about 300 input + 5 output per llama-guard call) and the price table `PRICES` at the top of the script. Check those prices against Cloudflare's current Workers AI pricing before quoting a number. Scale/Saving Costs owns the real cost estimate. The live function itself makes no model call unless `config/nachoAnswers.aiEnabled === true` and the same three env vars are set on the function.
+
+## A/B mode details
+By default, A/B mode asks each candidate model to rewrite every grounded answer from the same source, so the two models are directly comparable. Add `--pipeline-only` to measure the live pipeline, where the model is called only when the saved answers, directions map and knowledge base have no direct answer.
+
+## Tests
+Run from a temporary Firebase config with Firestore and Auth emulators on non-default ports (not 8085), project `demo-nacho-answers`:
+```
+NODE_PATH=/workspace/private/bq-functions-deps/node_modules node tests/test-nacho-answers-emulator.js
+NODE_PATH=<dir containing @firebase/rules-unit-testing>/node_modules node tests/test-nacho-answers-rules.js
+```
+
+## Runtime and configuration
+- `onGlobalChatNachoAnswer`: created documents in `global_chat`. Add faction and guild adapters to `CHANNELS` in `functions/src/nachoAnswers/index.js` and register their triggers.
+- `onNachoPhilDmReply`: reads only Phil's replies in the DM thread between Nacho and `philUid`.
+- `nachoAnswersDaily`: 16:00 ET daily digest and rotation question.
+- Server-only config doc `config/nachoAnswers`: `enabled` (kill switch, default false), `philUid`, `model`, `guardModel`, `personalNachoName` ("Pocket Nacho"), `supportLine`, `buddyLive`, `rotationEnabled`, `aiEnabled` (default false), `limits`.
+- Before enabling for real, bind the Cloudflare token to the function (Rufus, separately). When the AI provider is off, only deterministic KB/map answers are posted and only local moderation runs. To meet the requirement that every Kids reply passes llama-guard, enable `aiEnabled` with working credentials before turning on `enabled`.

@@ -23,6 +23,7 @@ const NACHO_NAME = '🦌 Nacho';
 const LINES = Object.freeze({
     UNKNOWN_PUBLIC: "Good question! I'm not sure yet, so I've asked the 603BTC team. They'll get back to you shortly. 🦌",
     OFFTOPIC: "I'm not sure about that one, Explorer. Try 👉 #faq.",
+    UNKNOWN_LOCAL: "I'm not sure about that one yet, Explorer.",
     TEAM_PREFIX: 'The team says: ',
     OTHER_STATS: 'Tap their name to see their profile 👉',
     KIDS_LEARN: 'Try a Learn lesson for this one.',
@@ -179,7 +180,9 @@ async function canTag(db, channel, targetUid, askerUid, targetUser, config, now)
     if (!u) return false;
     const blocked = Array.isArray(u.blockedUsers) ? u.blockedUsers : [];
     if (blocked.indexOf(NACHO_UID) !== -1) return false;
+    if (u.notificationPrefs && u.notificationPrefs.mentions === false) return false;
     if (u.notifPrefs && u.notifPrefs.mentions === false) return false;
+    if (targetUid !== askerUid && (isTeen(u) || (Array.isArray(u.mutedUsers) && u.mutedUsers.indexOf(NACHO_UID) !== -1))) return false;
     if (u.mentionNotifications === false || u.muteMentions === true) return false;
     if (targetUid !== askerUid && kidsAccount.isKidsAccount(u)) return false;
     if (!(await channel.isMember(db, targetUid, u))) return false;
@@ -239,7 +242,7 @@ async function postReply(db, admin, channel, replyId, questionId, question, text
         nachoAnswer: true,
         replyTo: questionId,
         replyToName: String(question.name || '').slice(0, 60),
-        replyToText: String(question.text || '').slice(0, 300),
+        replyToText: (guards.isCrisis(question.text) || guards.hasSeed(question.text) || guards.hasPersonalInfo(question.text)) ? '' : String(question.text || '').slice(0, 300),
         ts: admin.firestore.FieldValue.serverTimestamp(),
     };
     if (mentionUid) doc.mentionUid = mentionUid;
@@ -256,10 +259,9 @@ async function guardOk(provider, text, question, kids, calls) {
     if (guards.localOutputUnsafe(text)) return false;
     const g = await providerMod.guardReply(provider, text, { question, kids, onCall: calls });
     if (!g.checked) {
-        // Guard not configured (provider off): local checks only, for everyone.
-        // Guard configured but failing or unavailable: Kids and teens get no reply.
-        if (g.unconfigured) return true;
-        return kids !== true;
+        // Guard not configured (provider off): only deterministic local checks apply.
+        // Guard configured but failing: nothing is posted.
+        return g.unconfigured === true;
     }
     return g.safe;
 }
@@ -369,7 +371,10 @@ async function deliverTeamAnswer(db, admin, pending, answer, config, now) {
     const channel = CHANNELS[pending.channel] || CHANNELS.global;
     const col = db.collection(channel.collection);
     for (const a of pending.askers || []) {
-        const body = LINES.TEAM_PREFIX + answer;
+        const recipient = await loadUser(db, a.uid);
+        const minor = !!recipient && (kidsAccount.isKidsAccount(recipient) || isTeen(recipient));
+        const entry = brain.findMapEntry(pending.question || '', config, now, { kids: minor });
+        const body = LINES.TEAM_PREFIX + answer + '\n' + brain.directionsLine(entry, config);
         const qSnap = await col.doc(a.msgId).get();
         const user = await loadUser(db, a.uid);
         const stillMember = user && (await channel.isMember(db, a.uid, user));
@@ -385,7 +390,8 @@ async function deliverTeamAnswer(db, admin, pending, answer, config, now) {
         if (!user) continue;
         const blocked = Array.isArray(user.blockedUsers) ? user.blockedUsers : [];
         if (blocked.indexOf(NACHO_UID) !== -1) continue;
-        if (kidsAccount.isKidsAccount(user) && (user.allowDms === false || user.dmDisabled === true || user.dmsOff === true)) continue;
+        // Kids and teens only get a fallback DM if their account explicitly allows DMs.
+        if ((kidsAccount.isKidsAccount(user) || isTeen(user)) && !(user.allowDms === true && user.dmDisabled !== true && user.dmsOff !== true)) continue;
         await dmFromNacho(db, admin, a.uid, user.username, 'nacho-team-' + pending.id, withTag(a.name, true, body));
     }
 }
@@ -393,6 +399,7 @@ async function deliverTeamAnswer(db, admin, pending, answer, config, now) {
 async function handlePhilDm(db, admin, cid, mid, data, opts) {
     const o = opts || {};
     const config = o.config || await cfgMod.loadConfig(db);
+    if (config.enabled !== true) return { action: 'skip', reason: 'kill_switch_off' };
     if (!config.philUid) return { action: 'skip', reason: 'no_phil_uid' };
     if (!data || data.senderUid !== config.philUid) return { action: 'skip', reason: 'not_phil' };
     if (cid !== convoId(NACHO_UID, config.philUid)) return { action: 'skip', reason: 'wrong_thread' };
@@ -522,7 +529,10 @@ async function handleMessage(db, admin, channelId, msgId, data, opts) {
             if (p.uid === uid) continue;
             if (await canTag(db, channel, p.uid, uid, p.user, config, now)) {
                 mentionUids.push(p.uid);
-                if (finalText.indexOf('@' + p.name) === -1) finalText = finalText + ' @' + p.name;
+                if (finalText.indexOf('@' + p.name) === -1) {
+                    const cut = finalText.indexOf('\n👉');
+                    finalText = cut === -1 ? finalText + ' @' + p.name : finalText.slice(0, cut) + ' @' + p.name + finalText.slice(cut);
+                }
             }
         }
         const created = await postReply(db, admin, channel, replyId, msgId, data, finalText, tagged ? uid : '');
@@ -590,17 +600,22 @@ async function handleMessage(db, admin, channelId, msgId, data, opts) {
 
     if (found.kind === 'answered') {
         let ans = found.answer;
-        if (kids && guards.KIDS_CTA_RE.test(ans) && /marketplace|lightning ?mart|send sats|trade|trading/i.test(ans)) {
+        let link = found.link;
+        if (kids && (/marketplace|lightning ?mart|send sats|\btrad(e|ing)\b|predict(ing)? (the )?price/i.test(ans) || /\(#(marketplace|app\/predictions|app\/tips|lightning|sats|first-purchase)\)/.test(link))) {
             ans = LINES.KIDS_LEARN;
+            link = brain.directionsLine(brain.loadMap().learnFallback, config);
         }
         // Encouraging mention of the asker's own public level, only for beginners' helpers? Keep rare: veterans level shown only if >= 5.
         if (!kids && ctx.level >= 5 && /\b(my level|what level am i)\b/i.test(question)) ans = 'Nice, level ' + ctx.level + '! ' + ans;
-        const body = ans + '\n' + found.link;
+        const body = ans + '\n' + link;
         return reply(body, { kind: found.source, extraTags });
     }
     if (found.kind === 'offtopic') return reply(LINES.OFFTOPIC, { kind: 'offtopic' });
 
     // Section 13: public line, never the guess.
+    if (!config.philUid || guards.neverForward(question)) {
+        return reply(LINES.UNKNOWN_LOCAL + '\n' + brain.directionsLine(brain.findMapEntry(question, config, now, { kids }), config), { kind: 'unknown_local' });
+    }
     const res = await reply(LINES.UNKNOWN_PUBLIC, { kind: 'unknown' });
     if (res.action === 'replied') {
         res.forward = await forwardUnknown(db, admin, channel, msgId, data, question, found.guess, { uid, name }, ctx, config, now);

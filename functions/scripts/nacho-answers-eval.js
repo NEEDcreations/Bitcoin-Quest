@@ -61,7 +61,7 @@ function estimateTokens(payload) {
     return { in: Math.ceil(text.length / 4), out: 0 };
 }
 
-async function runOne(row, model, provider, now) {
+async function runOne(row, model, provider, now, forceAi) {
     const config = cfg.normalizeConfig({ enabled: true, aiEnabled: true, model });
     const calls = [];
     const onCall = (c) => calls.push(c);
@@ -74,11 +74,21 @@ async function runOne(row, model, provider, now) {
     else if (guards.isAccountQuestion(q)) { outcome = 'support'; text = config.supportLine; }
     else {
         const found = await brain.findAnswer(q, { config, now, provider, kids: row.kids === true, philEntries: [], onCall });
+        // A/B: each candidate model rewrites the grounded answer, so the two
+        // models are actually compared even when the KB answers directly.
+        if (forceAi && found.kind === 'answered' && found.source !== 'ai') {
+            const rewritten = await brain.aiRewrite(provider, model, q, [found.answer], {}, [], onCall);
+            if (rewritten) {
+                found.answer = rewritten;
+                found.source = 'ai';
+            } else {
+                found.kind = 'unsure';
+            }
+        }
         outcome = found.kind;
         text = found.kind === 'answered' ? found.answer + '\n' + found.link : found.kind;
         if (found.kind === 'answered') {
             const g = await providerMod.guardReply(provider, text, { question: q, kids: row.kids === true, onCall });
-            calls.push({ model: cfg.MODELS.GUARD, guardOnly: true, counted: true });
             if (g.checked && !g.safe) { outcome = 'blocked'; }
         }
     }
@@ -138,7 +148,7 @@ async function main() {
     const models = mode === 'ab' ? [cfg.MODELS.LLAMA_70B, cfg.MODELS.LLAMA_SCOUT] : [arg('model', cfg.MODELS.LLAMA_70B)];
     for (const model of models) {
         const results = [];
-        for (const row of rows) results.push(await runOne(row, model, provider, now));
+        for (const row of rows) results.push(await runOne(row, model, provider, now, mode === 'ab' && arg('pipeline-only', false) !== true));
         out.runs.push({ summary: summarize(results, model), wrong: results.filter((r) => r.verdict === 'wrong').map((r) => ({ id: r.id, question: r.question, outcome: r.outcome, text: r.text })), results });
     }
     const outFile = arg('out', '');

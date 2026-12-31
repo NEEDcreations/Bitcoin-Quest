@@ -214,7 +214,7 @@ async function main() {
     await user('blockerr', { username: 'blocker', blockedUsers: ['nacho-bot'] });
     r = await ask('blockerr', 'What is Bitcoin?');
     check(r.reply && !/^@blocker/.test(r.reply.text) && !r.reply.mentionUid, 'no tag when player blocked Nacho');
-    await user('mutement', { username: 'mutement', notifPrefs: { mentions: false } });
+    await user('mutement', { username: 'mutement', notificationPrefs: { mentions: false } });
     r = await ask('mutement', 'What is a node?');
     check(r.reply && !/^@mutement/.test(r.reply.text), 'no tag when player turned mentions off');
     let n = await db.collection('notifications').get();
@@ -279,9 +279,6 @@ async function main() {
     check(teamDana.exists && /The team says: A zorblatt/.test(teamDana.data().text), "Phil's answer posted back to the asker");
     sample("Phil's answer posted back", unknownQ, teamDana.exists ? teamDana.data() : null);
     const eveTeam = (await db.collection('global_chat').where('uid', '==', 'nacho-bot').get()).docs.filter((d) => /The team says/.test(d.data().text));
-    console.log('DEBUG team', JSON.stringify(eveTeam.map((d) => [d.id, d.data().replyTo, d.data().text.slice(0, 60)])));
-    const pend = await db.collection('nacho_pending').get();
-    console.log('DEBUG pending', JSON.stringify(pend.docs.map((d) => [d.id, (d.data().askers || []).map((a) => a.name), d.data().status])));
     check(eveTeam.length === 2, 'merged asker gets the same team answer');
     const kb = await db.collection('nacho_kb_phil').get();
     check(kb.size === 1 && kb.docs[0].data().fromPhil === true, 'saved as KB entry marked from Phil');

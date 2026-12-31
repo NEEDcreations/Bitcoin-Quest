@@ -201,7 +201,7 @@ async function aiRewrite(provider, model, question, sources, context, thread, on
     for (const t of (thread || []).slice(-5)) {
         messages.push({ role: t.nacho ? 'assistant' : 'user', content: String(t.text || '').slice(0, 300) });
     }
-    messages.push({ role: 'user', content: 'SOURCES:\n' + sources.map((s, i) => (i + 1) + '. ' + s).join('\n').slice(0, 3000) + '\nPLAYER CONTEXT: ' + JSON.stringify(context || {}) + '\nQUESTION: ' + String(question).slice(0, 500) });
+    messages.push({ role: 'user', content: 'SOURCES:\n' + sources.map((s, i) => (i + 1) + '. ' + s).join('\n').slice(0, 3000) + '\nPLAYER CONTEXT: ' + JSON.stringify(Object.assign({}, context || {}, { tone: toneFor(context) })) + '\nQUESTION: ' + String(question).slice(0, 500) });
     const started = Date.now();
     try {
         const res = await provider.run(model, { messages, max_tokens: 220, temperature: 0.3 });
@@ -243,9 +243,9 @@ function toneFor(context) {
 }
 
 function toneAdjust(answer, tone, context) {
-    let a = String(answer || '').trim();
-    if (tone === 'beginner') return a;
-    return a;
+    // Beginners get the full (up to 3 sentence) explanation; veterans get the short version.
+    const a = String(answer || '').trim();
+    return tone === 'veteran' ? sentences(a, 2) : a;
 }
 
 /**
@@ -322,5 +322,5 @@ async function findAnswer(question, opts) {
 
 module.exports = {
     loadKb, loadMap, findMapEntry, directionsLine, kbLookup, philLookup, findAnswer, inventedNumbers,
-    entryLive, nyDate, toneFor, linkAllowed, MAP_PATH,
+    entryLive, nyDate, toneFor, linkAllowed, aiRewrite, MAP_PATH,
 };
