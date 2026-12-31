@@ -314,6 +314,159 @@ function loadClient(store) {
         }
     });
 
+    function loadBothCards(store, responses) {
+        const src = fs.readFileSync(path.join(root, 'bitcoin-dashboard.js'), 'utf8');
+        const fmtA = src.indexOf('function fmtNum(');
+        const fmtB = src.indexOf('function fmtCompact(');
+        const a = src.indexOf("var TREASURY_LAST_GOOD_KEY = 'btc_treasury_last_good';");
+        const b = src.indexOf('// Live halving countdown ticker');
+        const treasury = { innerHTML: '' };
+        const etf = { innerHTML: '' };
+        const ctx = {
+            Date, JSON, Math, Number, String, Array, Object, Promise, isFinite, parseFloat,
+            setTimeout: (fn, ms) => { const timer = setTimeout(fn, ms); if (timer.unref) timer.unref(); return timer; },
+            fetch: async (url) => {
+                for (const key of Object.keys(responses || {})) {
+                    if (String(url).indexOf(key) !== -1) return { ok: true, status: 200, json: async () => responses[key] };
+                }
+                return { ok: false, status: 429 };
+            },
+            document: { getElementById: (id) => id === 'treasuryData' ? treasury : (id === 'etfHoldingsData' ? etf : (id === 'treasuryCard' ? { removeAttribute() {} } : null)) },
+            localStorage: {
+                getItem: (k) => Object.prototype.hasOwnProperty.call(store, k) ? store[k] : null,
+                setItem: (k, v) => { store[k] = String(v); }
+            }
+        };
+        vm.runInNewContext(src.slice(fmtA, fmtB) + '\n' + src.slice(a, b) + '\nglobalThis.gov = GOV_HOLDINGS;', ctx);
+        return { ctx, treasury, etf, store };
+    }
+    const settle = () => new Promise(r => setTimeout(r, 30));
+    const MARKUP = '<img src="x" alt=\'sample\'> & Co';
+    const ESCAPED = '&lt;img src=&quot;x&quot; alt=&#39;sample&#39;&gt; &amp; Co';
+
+    function count(text, part) { return text.split(part).length - 1; }
+    function assertEscaped(actual, baseline, occurrences, label) {
+        assert.ok(!/<img\b/i.test(actual), label + ': no img element');
+        assert.deepStrictEqual(actual.match(/<[^>]*>/g), baseline.match(/<[^>]*>/g), label + ': same elements and attributes as plain text');
+        assert.strictEqual(count(actual, ESCAPED), occurrences, label + ': escaped text occurrences');
+    }
+
+    for (const mode of ['worker', 'direct', 'cached', 'snapshot']) {
+        await test('client: treasury names and notes render escaped from ' + mode, async () => {
+            async function render(name, government) {
+                const data = {
+                    totalHoldings: 1000, totalValueUsd: 50000000, total_holdings: 1000, total_value_usd: 50000000,
+                    updated: '2026-12-31T22:30:00Z', asOf: Date.now(), source: name, label: name,
+                    companies: [{ name: name, total_holdings: 1000 }]
+                };
+                const store = {};
+                if (mode === 'cached') store.btc_treasury_last_good = JSON.stringify({ treasury: data, at: Date.now() });
+                const responses = {};
+                if (mode === 'direct') responses['api.coingecko.com'] = data;
+                if (mode === 'snapshot') responses['treasury-snapshot.json'] = data;
+                const h = loadBothCards(store, responses);
+                h.ctx.gov[0].name = government;
+                h.ctx._renderTreasuryFromSnapshot(mode === 'worker' ? data : null, 50000);
+                await settle();
+                return h;
+            }
+            const base = await render('Plain Company', 'Plain Government');
+            const h = await render(MARKUP, MARKUP);
+            assertEscaped(h.treasury.innerHTML, base.treasury.innerHTML, 2, mode);
+
+            if (mode === 'direct') {
+                const saved = JSON.parse(h.store.btc_treasury_last_good);
+                assert.strictEqual(saved.treasury.companies[0].name, MARKUP, 'cache keeps raw text; escaping is at render time');
+                const again = loadBothCards(h.store, {});
+                again.ctx.gov[0].name = MARKUP;
+                again.ctx._renderTreasuryFromSnapshot(null, 50000);
+                await settle();
+                assert.strictEqual(count(again.treasury.innerHTML, ESCAPED), 2, 'cached value escaped again');
+                assert.ok(!/<img\b/i.test(again.treasury.innerHTML));
+            }
+
+            const noteData = { totalHoldings: 1, totalValueUsd: 1, companies: [{ name: 'Plain Company', total_holdings: 1 }] };
+            h.ctx._paintTreasury(h.treasury, noteData, 50000, MARKUP);
+            base.ctx._paintTreasury(base.treasury, noteData, 50000, 'Plain note');
+            assertEscaped(h.treasury.innerHTML, base.treasury.innerHTML, 2, mode + ' note and government');
+        });
+    }
+
+    for (const mode of ['fetch', 'cached']) {
+        await test('client: ETF ticker, issuer and color render escaped from ' + mode, async () => {
+            async function render(text, color) {
+                const data = {
+                    updated: '2026-12-31T21:00:00Z', totalBtc: 1000, source: text, label: text,
+                    holdings: [{ ticker: text, name: text, btc: 1000, color: color }]
+                };
+                const store = mode === 'cached' ? { btc_etf_holdings_cache: JSON.stringify(data) } : {};
+                const h = loadBothCards(store, mode === 'fetch' ? { 'etf-holdings.json': data } : {});
+                h.ctx._renderEtfHoldings(50000, 20120000);
+                await settle();
+                return h;
+            }
+            const base = await render('Plain ETF', '#6366f1');
+            const h = await render(MARKUP, '#123456;color:red');
+            assertEscaped(h.etf.innerHTML, base.etf.innerHTML, 2, 'ETF ' + mode);
+            const normal = await render('IBIT', '#22c55e');
+            assert.ok(normal.etf.innerHTML.indexOf('background:#22c55e;') !== -1, 'valid hex color kept');
+        });
+    }
+
+    await test('client: CoinGecko names become strings capped at 80 characters; holdings are finite numbers', async () => {
+        const h = loadBothCards({}, {
+            'api.coingecko.com': {
+                total_holdings: 1000, total_value_usd: 'Infinity',
+                companies: [
+                    { name: 'Invalid text', total_holdings: 'not a number' },
+                    { name: 'Invalid infinity', total_holdings: 'Infinity' },
+                    { name: 'Invalid negative infinity', total_holdings: -Infinity },
+                    { name: 'Missing holdings' },
+                    null,
+                    { name: 'A'.repeat(120), total_holdings: '123.5' },
+                    { name: 12345, total_holdings: 0 },
+                    { name: 'B'.repeat(80), total_holdings: 10 },
+                    { total_holdings: 5 }
+                ]
+            }
+        });
+        h.ctx._renderTreasuryFromSnapshot(null, 50000);
+        await settle();
+        const live = JSON.parse(h.store.btc_treasury_last_good).treasury;
+        assert.deepStrictEqual(live.companies, [
+            { name: 'A'.repeat(80), total_holdings: 123.5 },
+            { name: '12345', total_holdings: 0 },
+            { name: 'B'.repeat(80), total_holdings: 10 },
+            { name: '', total_holdings: 5 }
+        ]);
+        assert.strictEqual(live.totalValueUsd, 0);
+        assert.ok(h.treasury.innerHTML.indexOf('A'.repeat(80) + '<') !== -1);
+        assert.ok(h.treasury.innerHTML.indexOf('A'.repeat(81)) === -1);
+        assert.ok(h.treasury.innerHTML.indexOf('Invalid') === -1);
+    });
+
+    await test('client: CoinGecko mapping keeps at most 20 company rows and displays the top 5', async () => {
+        const companies = Array.from({ length: 30 }, (_, i) => ({ name: 'Company ' + (i + 1), total_holdings: 1000 - i }));
+        const h = loadBothCards({}, { 'api.coingecko.com': { total_holdings: 30000, total_value_usd: 1, companies: companies } });
+        h.ctx._renderTreasuryFromSnapshot(null, 50000);
+        await settle();
+        const rows = JSON.parse(h.store.btc_treasury_last_good).treasury.companies;
+        assert.strictEqual(rows.length, 20);
+        assert.deepStrictEqual(rows.map(c => c.name), companies.slice(0, 20).map(c => c.name));
+        assert.ok(h.treasury.innerHTML.indexOf('>Company 5<') !== -1);
+        assert.ok(h.treasury.innerHTML.indexOf('>Company 6<') === -1);
+
+        const snap = JSON.parse(fs.readFileSync(path.join(root, 'data/treasury-snapshot.json'), 'utf8'));
+        const allBad = loadBothCards({}, {
+            'api.coingecko.com': { companies: [{ name: 'Bad', total_holdings: 'bad' }] },
+            'treasury-snapshot.json': snap
+        });
+        allBad.ctx._renderTreasuryFromSnapshot(null, 50000);
+        await settle();
+        assert.ok(allBad.treasury.innerHTML.indexOf('Strategy') !== -1, 'no valid rows falls back to snapshot');
+    });
+
+
     console.log('\n' + passed + ' passed, ' + failed + ' failed');
     process.exit(failed ? 1 : 0);
 })();
