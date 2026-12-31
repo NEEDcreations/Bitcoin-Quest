@@ -229,7 +229,7 @@ exports.setTelegramWebhook = functionsV1.runWith({
     const functionUrl = `https://${region}-${projectId}.cloudfunctions.net/handleTelegramWebhook`;
 
     try {
-        const fetch = require('node-fetch');
+        const fetch = require('./nativeFetch');
 
         // [VULN-6 FIX] Include secret_token so Telegram signs every update
         const tgRes = await fetch('https://api.telegram.org/bot' + botToken + '/setWebhook', {

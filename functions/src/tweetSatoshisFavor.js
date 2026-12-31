@@ -4,14 +4,14 @@
  * Posts to X (@bitcoineducation) when favorActive flips false → true.
  *
  * Uses OAuth 1.0a (user context) via manual HMAC-SHA1 signing —
- * no extra npm deps needed (node-fetch already in package.json).
+ * no extra npm deps needed (uses Node's built-in fetch via ./nativeFetch).
  */
 
 const functions = require('firebase-functions');
 const { runtimeSa } = require('./runtimeServiceAccounts');
 const { onDocumentWritten } = require('firebase-functions/v2/firestore');
 const crypto = require('crypto');
-const fetch = require('node-fetch');
+const fetch = require('./nativeFetch');
 const {
     xPostSecrets,
     xApiKey,

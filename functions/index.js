@@ -22,7 +22,7 @@ const { onDocumentCreated, onDocumentUpdated, onDocumentWritten, onDocumentDelet
 const admin = require('./src/firebaseAdmin.js');
 const { authenticator } = require("otplib");
 const QRCode = require('qrcode');
-const fetch = require('node-fetch');
+const fetch = require('./src/nativeFetch');
 
 admin.initializeApp();
 const db = admin.firestore();

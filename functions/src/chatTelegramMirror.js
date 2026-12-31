@@ -427,12 +427,7 @@ function logChatHold(status) {
 }
 
 function defaultFetchImpl() {
-    try {
-        return require('node-fetch');
-    } catch (err) {
-        if (typeof fetch === 'function') return fetch;
-        throw err;
-    }
+    return require('./nativeFetch');
 }
 
 async function sendTelegramText(text, options) {

@@ -327,11 +327,7 @@ function callerFrom(context) {
 }
 
 function defaultFetch() {
-    try { return require('node-fetch'); }
-    catch (err) {
-        if (typeof fetch === 'function') return fetch;
-        throw err;
-    }
+    return require('./nativeFetch');
 }
 
 async function defaultAskNacho(input) {
