@@ -537,7 +537,7 @@ async function main() {
     const pcid = na.convoId('nacho-bot', PHIL);
     const qa = 'What is the bitcoin zorblatt fluxion protocol?';
     const qb = 'How does the glorpnax difficulty widget work in bitcoin?';
-    const qc = 'Why does the bitcoin snibber ledger use purple blocks?';
+    const qc = 'Why does the bitcoin snibber ledger use purple colors?';
     const pyt = {};
     await ask('philasks', qa);
     let pendList = (await db.collection('nacho_pending').get()).docs.map((d) => Object.assign({ id: d.id }, d.data()));
@@ -547,11 +547,11 @@ async function main() {
 
     await ask('philasks', qb);
     await ask('philasks', qc);
-    await ask('philasks', 'What is the bitcoin trumplet consensus method?');
+    await ask('philasks', 'Where can satoshi bitcoin archives be found?');
     pendList = (await db.collection('nacho_pending').where('status', '==', 'waiting').get()).docs.map((d) => Object.assign({ id: d.id }, d.data()));
-    check(pendList.length === 3, 'Phil replies: three questions pending');
-    const pb = pendList.find((p) => p.question === qb);
-    const pc = pendList.find((p) => p.question === qc);
+    check(pendList.length === 3, 'Phil replies: three questions pending ' + pendList.map((p) => p.question).join(' | '));
+    const pb = pendList.find((p) => p.question === qb) || { id: 'missing-b' };
+    const pc = pendList.find((p) => p.question === qc) || { id: 'missing-c' };
     const beforeAmbiguous = await countNacho();
     prs = await na.handlePhilDm(db, admin, pcid, 'ambiguous-reply', { senderUid: PHIL, text: 'This answer should not be posted.' }, { now: NOW });
     let clarify = (await dmMessages('nacho-bot', PHIL)).filter((m) => m.nachoClarification);
