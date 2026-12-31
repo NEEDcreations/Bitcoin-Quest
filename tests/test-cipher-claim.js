@@ -122,7 +122,9 @@ later('settled lookup is paid, failed lookup releases, pending holds', function(
     assert.strictEqual(classifyLookup({ settled_at: 10, payment_hash: 'abc' }).kind, 'paid');
     assert.strictEqual(classifyLookup({ state: 'failed', payment_hash: 'abc' }).kind, 'failed');
     assert.strictEqual(classifyLookup({ payment_hash: 'abc', invoice: 'lnbc1' }).kind, 'pending');
-    assert.deepStrictEqual(decideAfterLookups([{ kind: 'pending' }, { kind: 'paid', preimage: 'abc' }]), { action: 'paid', preimage: 'abc' });
+    const paidDecision = decideAfterLookups([{ kind: 'pending' }, { kind: 'paid', preimage: 'abc' }]);
+    assert.strictEqual(paidDecision.action, 'paid');
+    assert.strictEqual(paidDecision.preimage, 'abc');
     assert.strictEqual(decideAfterLookups([{ kind: 'pending' }, { kind: 'failed' }]).action, 'release');
     assert.strictEqual(decideAfterLookups([{ kind: 'pending' }, { kind: 'pending' }]).action, 'hold');
     assert.strictEqual(decideAfterLookups([{ kind: 'error' }, { kind: 'unknown' }, { kind: 'error' }]).action, 'hold');
@@ -160,7 +162,8 @@ later('lookup stops when the payment has settled and returns the preimage', asyn
         },
         sleep: async function(ms) { sleeps.push(ms); },
     });
-    assert.deepStrictEqual(decision, { action: 'paid', preimage: 'cafebabe' });
+    assert.strictEqual(decision.action, 'paid');
+    assert.strictEqual(decision.preimage, 'cafebabe');
     assert.strictEqual(calls, 2);
     assert.deepStrictEqual(sleeps, [LOOKUP_INTERVAL_MS]);
 });

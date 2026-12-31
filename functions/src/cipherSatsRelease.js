@@ -57,7 +57,8 @@ async function failCipherClaim(deps, reserved, kind) {
         if (plan.release) {
             t.set(siteRef, { amount: FieldValue.increment(-reserved.amount) }, { merge: true });
         }
-        t.set(ledgerRef, { cipherFailGuard: plan.uidRow }, { merge: true });
+        // NEW-2: a definite failure releases the ramp in-flight lock.
+        t.set(ledgerRef, { cipherFailGuard: plan.uidRow, rampReserved: 0 }, { merge: true });
         t.set(addrRateRef, { cipherFailGuard: plan.addrRow }, { merge: true });
         t.set(auditRef, {
             status: 'restored',
@@ -102,11 +103,13 @@ async function restoreCipherClaim(deps, reserved) {
     const userRef = db.collection('users').doc(reserved.uid);
     const playerRef = db.collection('cipher_sats_player_daily').doc(reserved.playerDayId);
     const siteRef = db.collection('cipher_sats_site_daily').doc(reserved.day);
+    const rampLedgerRef = db.collection('faucet_ledger').doc(reserved.uid);
     let applied = false;
     await db.runTransaction(async (t) => {
         applied = false;
         const auditSnap = await t.get(auditRef);
         const lockSnap = await t.get(lockRef);
+        await t.get(rampLedgerRef);
         const audit = auditSnap.exists ? (auditSnap.data() || {}) : {};
         const status = String(audit.status || '');
         const monthKey = String(audit.sharedBudgetMonth || reserved.budgetMonth || '');
@@ -121,6 +124,8 @@ async function restoreCipherClaim(deps, reserved) {
         t.set(auditRef, { status: 'restored', restoredAt: FieldValue.serverTimestamp() }, { merge: true });
         if (owns) t.delete(lockRef);
         if (monthKey && budgetSnap) monthlyBudget.releaseIn(t, db, monthKey, budgetSnap, reserved.amount);
+        // NEW-2: restore releases the ramp in-flight lock.
+        t.set(rampLedgerRef, { rampReserved: 0 }, { merge: true });
         applied = true;
     });
     return { applied: applied };

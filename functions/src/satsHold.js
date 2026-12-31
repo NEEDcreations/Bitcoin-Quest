@@ -49,9 +49,9 @@ function readHold(user, nowMs) {
     }
     const raw = user.satsHold;
     if (raw === undefined || raw === null) return { held: false, until: 0, malformed: false };
-    if (raw === false || raw === 0) return { held: false, until: 0, malformed: false };
+    // L3: false / 0 / '0' are not valid "no hold" markers; treat as malformed (held).
     const ms = toMs(raw);
-    if (!Number.isFinite(ms) || ms < 0) return { held: true, until: Infinity, malformed: true };
+    if (!Number.isFinite(ms) || ms <= 0) return { held: true, until: Infinity, malformed: true };
     return { held: ms > now, until: ms, malformed: false };
 }
 
@@ -88,16 +88,29 @@ function passwordUpdatedMs(authUser) {
 }
 
 // Decide whether the credential boundary moved since we last saw it.
-//   stored missing  -> seed only (first sight), no hold
+//   stored missing  -> first sight (NEW-4): if the credential time is more
+//                      than 5 minutes after account creation and less than
+//                      7 days old, that is a recent password reset -> hold.
+//                      Otherwise seed only.
 //   stored malformed -> hold (fail closed) and reseed
 //   current > stored + 2s -> password/credential change -> hold
-function credentialChange(user, authUser) {
+const FIRST_SIGHT_GRACE_MS = 5 * 60 * 1000;
+
+function credentialChange(user, authUser, nowMs) {
+    const now = Number(nowMs) || Date.now();
     const cur = Math.max(tokensValidAfterMs(authUser), 0);
     const pwd = passwordUpdatedMs(authUser);
     const seen = Math.max(cur, pwd);
     const has = user && Object.prototype.hasOwnProperty.call(user, 'credBoundaryMs')
         && user.credBoundaryMs !== undefined && user.credBoundaryMs !== null;
-    if (!has) return { seed: seen, hold: false, changed: false };
+    if (!has) {
+        const created = require('./realAccountAge').createdMsOf(authUser);
+        const afterCreation = Number.isFinite(created) ? seen > created + FIRST_SIGHT_GRACE_MS : seen > 0;
+        if (seen > 0 && afterCreation && now - seen < HOLD_MS) {
+            return { seed: seen, hold: true, changed: true, firstSight: true };
+        }
+        return { seed: seen, hold: false, changed: false };
+    }
     const stored = user.credBoundaryMs;
     if (typeof stored !== 'number' || !Number.isFinite(stored) || stored < 0) {
         return { seed: seen, hold: true, changed: false, malformed: true };

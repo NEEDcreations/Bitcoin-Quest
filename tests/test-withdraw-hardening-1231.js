@@ -69,7 +69,7 @@ function memDb(initial) {
         assert.strictEqual(ramp.assess(l, { amount: 50, nowMs: now, accountStartMs: young }).ok, true);
     });
     await test('ramp: 150 after 3 settled before day 30, 200 from day 30', () => {
-        const l = { rampSettledCount: 3, rampFirstSettledAtMs: now - 9 * DAY };
+        const l = { rampSettledCount: 3, rampFirstSettledAtMs: now - 9 * DAY, rampLastSettledAtMs: now - 2 * DAY };
         assert.strictEqual(ramp.assess(l, { amount: 150, nowMs: now, accountStartMs: young }).ok, true);
         assert.strictEqual(ramp.assess(l, { amount: 151, nowMs: now, accountStartMs: young }).ok, false);
         const old = now - 31 * DAY;

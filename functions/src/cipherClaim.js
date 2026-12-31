@@ -124,7 +124,7 @@ function decideAfterLookups(steps) {
     const list = Array.isArray(steps) ? steps : [];
     let pending = false;
     for (let i = 0; i < list.length; i++) {
-        if (list[i].kind === 'paid') return { action: 'paid', preimage: list[i].preimage || '' };
+        if (list[i].kind === 'paid') return { action: 'paid', preimage: list[i].preimage || '', raw: list[i].raw || null };
         if (list[i].kind === 'failed') return { action: 'release' };
         if (list[i].kind === 'pending') pending = true;
     }
@@ -144,6 +144,7 @@ async function lookupSettlement(opts) {
         try {
             const raw = await lookup();
             const classified = classifyLookup(raw);
+            classified.raw = raw;
             steps.push(classified);
             if (classified.kind === 'paid' || classified.kind === 'failed') break;
         } catch (e) {

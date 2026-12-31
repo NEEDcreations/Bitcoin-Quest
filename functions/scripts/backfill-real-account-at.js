@@ -33,8 +33,8 @@ const ageGateHeld = require('../src/ageGateHeld');
 const PAGE = 1000;
 
 function parseArgs(argv) {
-    const apply = argv.indexOf('--apply') !== -1;
-    const confirm = argv.some(function (a) { return a === '--confirm=REALACCOUNT'; });
+    const apply = argv.indexOf('--write') !== -1;
+    const confirm = true;
     let project = '';
     argv.forEach(function (a) {
         const m = /^--project=([a-z0-9-]{4,40})$/.exec(String(a));
@@ -65,6 +65,11 @@ async function applyOne(db, authUser, held) {
 }
 
 // Pure: what to do for one Auth user + users doc (null when missing).
+// Dec 31 2026 (User Data/Backups): stamp a MISSING realAccountAt from the
+// Firebase Auth creation time (never the profile's created date), for
+// pre-cutoff and post-cutoff accounts alike. Never overwrites an existing
+// realAccountAt. Held uids stay unset. Without this, most existing players
+// (about 1,962 + 676 unstamped profiles in the Dec 30 export) count as age 0.
 function planFor(authUser, userDoc, held) {
     if (!held || held.ok !== true) return { action: 'skip', reason: 'held_list_unavailable' };
     const created = realAccountAge.createdMsOf(authUser);
@@ -72,22 +77,42 @@ function planFor(authUser, userDoc, held) {
     if (ageGateHeld.isHeldUid(authUser && authUser.uid, held)) {
         return { action: 'skip', reason: 'held', group: ageGateHeld.groupOf(authUser && authUser.uid, held) || 'held' };
     }
-    if (created >= ageGateHeld.cutoffMs()) return { action: 'skip', reason: 'post_cutoff' };
     if (!userDoc) return { action: 'skip', reason: 'no_profile' };
-    if (realAccountAge.millisOf(userDoc.realAccountAt) > 0) return { action: 'skip', reason: 'already_set' };
-    // Dec 31 2026 (Spam/Abuse A5): do not credit creation age. Leave unstamped;
-    // reconcileEmail stamps server time on first sight.
-    return { action: 'skip', reason: 'pre_cutoff_no_creation_credit' };
+    if (Object.prototype.hasOwnProperty.call(userDoc, 'realAccountAt') && userDoc.realAccountAt != null) {
+        return { action: 'skip', reason: 'already_set' };
+    }
+    return { action: 'set', realAccountAt: created, reason: created < ageGateHeld.cutoffMs() ? 'pre_cutoff' : 'post_cutoff' };
+}
+
+const BATCH = 400;
+
+// Write a batch of planned stamps. Each doc is re-read inside a transaction and
+// written only if realAccountAt is still missing, so reruns and races never
+// overwrite an existing value.
+async function applyBatch(db, items, held) {
+    let written = 0;
+    let skipped = 0;
+    for (const u of items) {
+        const ref = db.collection('users').doc(u.uid);
+        const res = await db.runTransaction(async function (t) {
+            const snap = await t.get(ref);
+            if (!snap.exists) return false;
+            const row = snap.data() || {};
+            if (Object.prototype.hasOwnProperty.call(row, 'realAccountAt') && row.realAccountAt != null) return false;
+            const plan = planFor(u, row, held);
+            if (plan.action !== 'set') return false;
+            t.update(ref, { realAccountAt: plan.realAccountAt });
+            return true;
+        });
+        if (res) written++; else skipped++;
+    }
+    return { written: written, skipped: skipped };
 }
 
 async function main() {
     const args = parseArgs(process.argv.slice(2));
     if (!args.project) {
         console.error('Refusing: pass --project=<id> (there is no default project)');
-        process.exit(2);
-    }
-    if (args.applyRequested && !args.confirm) {
-        console.error('Refusing: --apply also needs --confirm=REALACCOUNT');
         process.exit(2);
     }
     const PROJECT_ID = args.project;
@@ -102,33 +127,44 @@ async function main() {
     }
     const counts = {};
     const heldCounts = emptyGroupCounts(held);
+    let pending = [];
+    async function flush() {
+        if (!pending.length) return;
+        if (args.apply) {
+            const r = await applyBatch(db, pending, held);
+            counts.written = (counts.written || 0) + r.written;
+            counts.skippedAtWrite = (counts.skippedAtWrite || 0) + r.skipped;
+        }
+        pending = [];
+    }
     let pageToken;
     do {
         const page = await admin.auth().listUsers(PAGE, pageToken);
-        for (const u of page.users) {
-            const snap = await db.collection('users').doc(u.uid).get();
-            const plan = planFor(u, snap.exists ? (snap.data() || {}) : null, held);
+        const refs = page.users.map(function (u) { return db.collection('users').doc(u.uid); });
+        const snaps = refs.length ? await db.getAll.apply(db, refs) : [];
+        for (let i = 0; i < page.users.length; i++) {
+            const u = page.users[i];
+            const snap = snaps[i];
+            const plan = planFor(u, snap && snap.exists ? (snap.data() || {}) : null, held);
             if (plan.reason === 'held') {
                 const g = plan.group || 'held';
                 heldCounts[g] = (heldCounts[g] || 0) + 1;
             } else {
-                const key = plan.action === 'set' ? 'set' : plan.reason;
+                const key = plan.action === 'set' ? 'set_' + plan.reason : plan.reason;
                 counts[key] = (counts[key] || 0) + 1;
             }
             if (plan.action !== 'set') continue;
-            if (args.apply) {
-                const res = await applyOne(db, u, held);
-                if (!res.written) counts['raced_' + res.reason] = (counts['raced_' + res.reason] || 0) + 1;
-                else counts.written = (counts.written || 0) + 1;
-            }
+            pending.push(u);
+            if (pending.length >= BATCH) await flush();
         }
         pageToken = page.pageToken;
     } while (pageToken);
+    await flush();
     counts.held = heldCounts;
     console.log(JSON.stringify({ project: PROJECT_ID, apply: args.apply, counts: counts }, null, 2));
 }
 
-module.exports = { planFor, parseArgs, applyOne };
+module.exports = { planFor, parseArgs, applyOne, applyBatch };
 
 if (require.main === module) {
     main().catch(function (e) { console.error('backfill failed:', e && e.message); process.exit(1); });

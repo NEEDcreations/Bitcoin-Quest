@@ -18,6 +18,7 @@
 
 const DAY_MS = 86400000;
 const GAP_MS = 48 * 60 * 60 * 1000;
+const MID_COOLDOWN_MS = 24 * 60 * 60 * 1000;
 const EARLY_CAP = 100;
 const MID_CAP = 150;
 const FULL_CAP = 200;
@@ -59,6 +60,16 @@ function assess(ledger, opts) {
             return { ok: false, code: 'ramp_gap', error: 'Your second withdrawal opens 48 hours after your first. Try again in ~' + hours + ' hour(s).' };
         }
     }
+    // NEW-6: mid tier (3+ settled, account under 30 days): 24h between withdrawals,
+    // so 150 at 11:59 PM and 150 at 12:01 AM is refused.
+    if (tier.tier === 'mid') {
+        const last = num(l.rampLastSettledAtMs);
+        if (!last) return { ok: false, code: 'ramp_state', error: 'Sats withdrawals are paused on this account. Try again later.' };
+        if (now < last + MID_COOLDOWN_MS) {
+            const hours = Math.ceil((last + MID_COOLDOWN_MS - now) / 3600000);
+            return { ok: false, code: 'ramp_cooldown', error: 'For now this account can withdraw once every 24 hours. Try again in ~' + hours + ' hour(s).' };
+        }
+    }
     if (num(l.rampReserved) > 0) {
         return { ok: false, code: 'ramp_inflight', error: 'A previous withdrawal is still processing. Try again in a minute.' };
     }
@@ -98,4 +109,4 @@ function settlePatch(ledger, amount, nowMs) {
     return patch;
 }
 
-module.exports = { GAP_MS, EARLY_CAP, MID_CAP, FULL_CAP, tierFor, assess, reservePatch, releasePatch, settlePatch, dayKey };
+module.exports = { GAP_MS, MID_COOLDOWN_MS, EARLY_CAP, MID_CAP, FULL_CAP, tierFor, assess, reservePatch, releasePatch, settlePatch, dayKey };

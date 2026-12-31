@@ -20,7 +20,7 @@ const {
 
 function storedAddress(user) {
     const u = user || {};
-    return faucetGuard.canonicalLightningAddress(normalizeLnAddress(u.lightningAddress || u.lightning || u.lnAddress || ''));
+    return faucetGuard.normalizeLightningAddress(normalizeLnAddress(u.lightningAddress || u.lightning || u.lnAddress || ''));
 }
 
 function identityOk(context, user) {
@@ -100,7 +100,7 @@ function createResetHandlers(deps) {
             return fail('already_used', 'A fresh Lightning Address was already saved on this account. Email support at ' + faucetGuard.SUPPORT_EMAIL + '.');
         }
 
-        const next = faucetGuard.canonicalLightningAddress(normalizeLnAddress(data && data.lightningAddress));
+        const next = faucetGuard.normalizeLightningAddress(normalizeLnAddress(data && data.lightningAddress));
         if (!faucetGuard.validLightningAddress(next)) {
             return fail('bad_address', 'Invalid Lightning Address format.');
         }
@@ -151,7 +151,11 @@ function createResetHandlers(deps) {
 
                 const lockRef = db.collection('lightning_addresses').doc(faucetGuard.lockDocId(next) || next);
                 const lockDoc = await t.get(lockRef);
-                const lockOwner = lockDoc.exists ? String((lockDoc.data() || {}).uid || '') : '';
+                let lockOwner = lockDoc.exists ? String((lockDoc.data() || {}).uid || '') : '';
+                // Open point (c): legacy lock docs under old spellings.
+                const legacyLocks = await faucetGuard.readAddressLocks(function (ref) { return t.get(ref); }, db, next, uid);
+                if (legacyLocks.conflictUid) lockOwner = legacyLocks.conflictUid;
+                else if (!lockOwner && legacyLocks.owner) lockOwner = legacyLocks.owner;
                 let lockOwnerBanned = false;
                 let otherBanned = false;
                 let otherInUse = false;

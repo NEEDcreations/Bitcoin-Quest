@@ -1831,7 +1831,7 @@ exports.claimSats = functionsV1.runWith({
     let tombSummary = accountTombstone.emptySummary();
 
     if (data && typeof data === 'object') {
-        data = Object.assign({}, data, { lightningAddress: faucetGuard.canonicalLightningAddress(normalizeLnAddress(data.lightningAddress)) });
+        data = Object.assign({}, data, { lightningAddress: faucetGuard.normalizeLightningAddress(normalizeLnAddress(data.lightningAddress)) });
     }
     const addrReq = faucetGuard.requireLightningAddress(data || {});
     if (!addrReq.ok) return { success: false, error: addrReq.error };
@@ -2014,18 +2014,19 @@ exports.claimSats = functionsV1.runWith({
         return { success: false, error: 'Sats claims are paused for a moment. Try again later.' };
     }
 
-    // Spam/Abuse F: automatic pause when payouts in a rolling hour pass the limit.
-    {
-        const spike = await require('./src/payoutSpike').check(db, admin, amount, 'faucet');
-        if (!spike.ok) return { success: false, code: spike.code, error: spike.error };
-    }
 
     let txFlag = null;
+    let spikeRefusal = null;
+    let spikeCommitted = null;
+    let firstBind = null;
     let displayName = 'Bitcoiner';
     let faucetEtDay = '';
     try {
+        spikeRefusal = null;
         await db.runTransaction(async (t) => {
             txFlag = null;
+            // NEW-3: spike check + record in this transaction. Reads first.
+            const spikeState = await require('./src/payoutSpike').readInTx(t, db, Date.now());
             function deny(message, extra) {
                 txFlag = extra || null;
                 const err = new Error('FAUCET_USER:' + message);
@@ -2046,6 +2047,8 @@ exports.claimSats = functionsV1.runWith({
             const capsDailyDoc = await t.get(sitewideCaps.dailyRef(db, capsEtDay));
             const budgetDoc = await t.get(monthlyBudget.budgetRef(db, budgetPre.monthKey));
             const lockDoc = await t.get(lockRef);
+            // Open point (c): also read legacy lock docs (old spellings).
+            const legacyLocks = await faucetGuard.readAddressLocks(function (ref) { return t.get(ref); }, db, lnNorm, uid);
             const fpDoc = await t.get(fpRef);
             const ipDoc = await t.get(ipRef);
             const subnetDoc = await t.get(subnetRef);
@@ -2193,7 +2196,9 @@ exports.claimSats = functionsV1.runWith({
             }
 
             const saved = faucetGuard.normalizeLightningAddress(user.lightningAddress || user.lightning || user.lnAddress || '');
-            const lockOwner = lockDoc.exists ? String((lockDoc.data().uid || '')) : '';
+            let lockOwner = lockDoc.exists ? String((lockDoc.data().uid || '')) : '';
+            if (!lockOwner && legacyLocks.owner) lockOwner = legacyLocks.owner;
+            if (legacyLocks.conflictUid) lockOwner = legacyLocks.conflictUid;
             let lockOwnerBanned = false;
             let otherBanned = false;
             let otherUid = '';
@@ -2248,6 +2253,33 @@ exports.claimSats = functionsV1.runWith({
                 deny(addrDecision.error, flag);
             }
 
+            // Open point (a): the first Lightning address on an account is bound
+            // here, starts a 7-day hold, and never pays on the same call. If the
+            // account is still inside its own first 7 days, the address hold ends
+            // no later than the account's 7-day age gate.
+            if (!saved) {
+                const bindNow = Date.now();
+                const bindStart = require('./src/realAccountAge').startMs(userRecord, user, null);
+                let bindUntil = bindNow + require('./src/satsHold').HOLD_MS;
+                if (bindStart && bindStart.known && isFinite(bindStart.ms) && bindNow < bindStart.ms + require('./src/satsHold').HOLD_MS) {
+                    bindUntil = Math.min(bindUntil, bindStart.ms + require('./src/satsHold').HOLD_MS);
+                }
+                const existingHold = require('./src/satsHold').readHold(user, bindNow);
+                if (existingHold.until && isFinite(existingHold.until)) bindUntil = Math.max(bindUntil, existingHold.until);
+                if (!lockDoc.exists) {
+                    t.set(lockRef, { uid: uid, address: lnNorm, displayName: displayName, lockedAt: admin.firestore.FieldValue.serverTimestamp() });
+                }
+                t.set(userRef, {
+                    lightning: lnNorm,
+                    lightningAddress: lnNorm,
+                    satsHold: bindUntil,
+                    satsHoldReason: 'lightning_address_first_set',
+                    satsHoldSetAt: bindNow,
+                }, { merge: true });
+                firstBind = { until: bindUntil };
+                return;
+            }
+
             const fpUids = fpDoc.exists ? (fpDoc.data().uids || []) : [];
             const fpDecision = faucetGuard.assessFingerprint(fpUids, uid);
             if (!fpDecision.ok) {
@@ -2293,6 +2325,11 @@ exports.claimSats = functionsV1.runWith({
                 lightningAddress: lnNorm,
             };
             if (visitedUpdate) userUpdate.visitedChannelsList = visitedUpdate;
+            {
+                const spikeRes = require('./src/payoutSpike').commitInTx(t, spikeState, amount, 'faucet');
+                spikeCommitted = spikeRes.ok ? spikeRes : null;
+                if (!spikeRes.ok) { spikeRefusal = spikeRes; throw new Error('SPIKE_REFUSED'); }
+            }
             t.update(userRef, userUpdate);
             t.set(ledgerRef, Object.assign({
                 satsWithdrawn: admin.firestore.FieldValue.increment(amount),
@@ -2374,6 +2411,14 @@ exports.claimSats = functionsV1.runWith({
                 updatedAt: admin.firestore.FieldValue.serverTimestamp(),
             }, { merge: true });
         });
+    if (firstBind) {
+        return {
+            success: false,
+            code: 'lightning_address_bound',
+            holdUntil: firstBind.until,
+            error: 'Your Lightning Address is now saved and locked to this account. For security, sats withdrawals unlock after a short wait, until ' + new Date(firstBind.until).toISOString() + '.',
+        };
+    }
     } catch (e) {
         const raw = e && e.message ? String(e.message) : '';
         const marker = 'FAUCET_USER:';
@@ -2400,12 +2445,16 @@ exports.claimSats = functionsV1.runWith({
             }
             return { success: false, error: capMsg };
         }
+        if (raw === 'SPIKE_REFUSED' && spikeRefusal) {
+            await require('./src/payoutSpike').afterRefusal(db, admin, spikeRefusal);
+            return { success: false, code: spikeRefusal.code, error: spikeRefusal.error };
+        }
         console.error('[FAUCET] Transaction failed:', raw);
         return { success: false, error: 'Claim validation failed. Please try again.' };
     }
 
+    if (spikeCommitted) await require('./src/payoutSpike').alertOnly(db, admin, spikeCommitted, 'faucet');
     // Fingerprint signal recorded after a successful reservation (never a gate).
-    try { await require('./src/payoutSpike').record(db, admin, amount); } catch (e) { console.error('[FAUCET] spike record failed'); }
     if (txFlag && txFlag.type === 'fingerprint_abuse') {
         try { await _flagFaucetAdmin(txFlag); } catch (e) { /* signal only */ }
     }
@@ -2506,7 +2555,7 @@ exports.claimSats = functionsV1.runWith({
     if (afterLookup.action === 'record') {
         try {
             await _recordFaucetPaid(Object.assign({}, payInfo, { preimage: afterLookup.preimage, paymentHash: lookupReq.payment_hash }));
-            try { await require('./src/invoiceFeeGuard').checkAfterPay(db, payResult, netSendAmount, { source: 'faucet', admin: admin }); } catch (e) { /* breaker is best-effort after a settled pay */ }
+            try { await require('./src/invoiceFeeGuard').checkAfterPay(db, (settlement && settlement.raw) || payResult, netSendAmount, { source: 'faucet', admin: admin }); } catch (e) { /* breaker is best-effort after a settled pay */ }
         } catch (e) {
             console.error('[FAUCET] settled but record failed:', e.message);
             await _notifyClaimedSats(uid, netSendAmount);
@@ -7645,7 +7694,6 @@ exports.adminUnbanUser = functionsV1.runWith({ enforceAppCheck: true, secrets: [
     try {
         const uid = String((data && data.uid) || '').trim();
         if (!/^[A-Za-z0-9:_-]{1,128}$/.test(uid)) throw new functionsV1.https.HttpsError('invalid-argument', 'uid required');
-        if (!uid) return res.status(400).json({error: 'uid required'});
         await db.collection('admin_audit_log').add({ action: 'adminUnbanUser', uid: uid, by: context.auth.uid, at: admin.firestore.FieldValue.serverTimestamp(), stepUp: true });
         // [VULN-7 FIX] Unban atomically in both user doc AND faucet_ledger.
         // Both must be cleared so a re-banned user can't exploit a stale ledger state.

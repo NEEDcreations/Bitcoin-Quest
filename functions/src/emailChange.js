@@ -401,10 +401,23 @@ async function reconcileEmail(db, authApi, uid, authUser, nowMs, token, provider
     const sightStamp = unstamped && !firstIdentity && hasIdentity
         && realAccountAge.createdMsOf(authUser) === realAccountAge.createdMsOf(authUser);
     const realStamp = firstIdentity ? realAccountAge.stampFor(user, authUser, clock, held)
-        : (sightStamp ? clock : null);
+        : (sightStamp ? realAccountAge.stampFor(user, authUser, clock, held) : null);
+
+    // NEW-4: record the credential boundary on every login sync, so a later
+    // password reset is seen as a change. On first sight a recent reset holds.
+    const credSync = satsHold.credentialChange(user, authUser, clock);
+    const credPatch = {};
+    if (credSync.seed !== user.credBoundaryMs || credSync.hold) {
+        credPatch.credBoundaryMs = credSync.seed;
+        if (credSync.hold) {
+            credPatch.satsHold = satsHold.nextHoldUntil(user, clock);
+            credPatch.satsHoldReason = credSync.malformed ? 'credential_state_malformed' : 'password_or_token_change';
+            credPatch.satsHoldSetAt = clock;
+        }
+    }
 
     if (!emailChanged && !seedMismatch && !providerChanged) {
-        const seed = {};
+        const seed = Object.assign({}, credPatch);
         if (realStamp != null) seed.realAccountAt = realStamp;
         if (!prevHash && nextHash) {
             seed.email = verified;
@@ -420,13 +433,14 @@ async function reconcileEmail(db, authApi, uid, authUser, nowMs, token, provider
             ok: true,
             changed: false,
             first: !prevHash && !!nextHash && !seedMismatch,
-            hold: false,
+            hold: credSync.hold === true,
+            holdUntil: credSync.hold ? credPatch.satsHold : undefined,
             tomb: looked,
         };
     }
 
     // Never move an existing hold earlier (max of stored and new).
-    const patch = { satsHold: satsHold.nextHoldUntil(user, clock) };
+    const patch = Object.assign({}, credPatch, { satsHold: satsHold.nextHoldUntil(Object.assign({}, user, credPatch), clock) });
     if (realStamp != null) patch.realAccountAt = realStamp;
     if (nextHash) {
         patch.email = verified;
@@ -531,7 +545,7 @@ async function beginPayout(db, authApi, uid, authUser, nowMs, token, providersKn
         holdUntil = Math.max(holdUntil, h.until || 0);
         // Password change / reset / token revocation: tokensValidAfterTime (or
         // passwordUpdatedAt) moved forward since we last saw it -> 7-day hold.
-        const cred = satsHold.credentialChange(user, authUser);
+        const cred = satsHold.credentialChange(user, authUser, clock);
         if (cred.seed !== user.credBoundaryMs || cred.hold) {
             const patch = { credBoundaryMs: cred.seed };
             if (cred.hold) {

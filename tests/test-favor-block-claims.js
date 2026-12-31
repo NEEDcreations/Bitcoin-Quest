@@ -137,12 +137,14 @@ function makeHarness(opts) {
     const o = opts || {};
     const db = makeDb();
     seed(db, o);
+    // Existing scenarios are not about the hourly spike pause (tested separately).
+    if (o.spikeDefault !== true) db.store.set('config/payoutSpike', { hourlyMaxSats: 100000000 });
     // Existing scenarios model established withdrawers (past the first-withdrawal
     // ramp). Ramp behaviour has its own tests in test-withdrawal-ramp.js.
     if (o.rampEarly !== true) {
         [ALICE, BOB, CARA].forEach(function (u) {
             const k = 'faucet_ledger/' + u;
-            db.store.set(k, Object.assign({}, db.store.get(k) || {}, { rampSettledCount: 5, rampFirstSettledAtMs: 1 }));
+            db.store.set(k, Object.assign({}, db.store.get(k) || {}, { rampSettledCount: 5, rampFirstSettledAtMs: 1, rampLastSettledAtMs: 1 }));
         });
     }
     const h = {
@@ -170,7 +172,7 @@ function makeHarness(opts) {
         isOffline: async function () { return h.offline; },
         accountGate: async function (uid) { return h.gate(uid); },
         // Withdrawal hardening: existing scenarios assume the age/hold re-check passes.
-        recheckInTx: async function (t, uid) { return { ok: true, user: {}, createdMs: 1 }; },
+        recheckInTx: async function (t, uid) { return { ok: true, user: { realAccountAt: 1 }, createdMs: 1 }; },
         stepUp: async function () { if (h.stepUpThrows) throw new Error('Enter a fresh authenticator code'); },
         recentSignIn: function () { return h.recent; },
         wallet: function () {
@@ -1570,9 +1572,9 @@ test('claimFavorBlock account gate: a pre-aged guest whose first email lands now
         const guest = favorAuthUser('fguest', now - 30 * 86400000);
         const h = favorGateHarness({ fguest: guest }, { 'users/fguest': { points: 10, over18: true, ageConfirmed18: true } });
         const r = await h.gate('fguest', { auth: { uid: 'fguest', token: {} } });
-        assert.strictEqual(r.ok, false);
-        assert.strictEqual(r.code, 'claim_rules');
-        assert.ok(h.db.store.get('users/fguest').realAccountAt >= now, 'stamped at first real identity');
+        // User Data/Backups Dec 31: lazy stamp uses Auth creationTime (30 days old).
+        assert.ok(Math.abs(h.db.store.get('users/fguest').realAccountAt - (now - 30 * 86400000)) < 5000, 'stamped from Auth creationTime');
+        assert.notStrictEqual(r.code, 'claim_rules');
     });
 });
 

@@ -169,9 +169,8 @@ function claimId(epoch, block) { return 'e' + epoch + '_b' + block; }
 function resultId(epoch) { return 'epoch_' + epoch; }
 
 function normalizeLn(addr) {
-    let s = String(addr == null ? '' : addr).trim().toLowerCase();
-    if (s.indexOf('lightning:') === 0) s = s.slice(10).trim();
-    return s;
+    // I2: canonical key (NFKC, prefixes, trailing dots, +tag) for comparisons.
+    return require('./faucetGuard').canonicalLightningAddress(addr);
 }
 function validLn(addr) {
     const a = normalizeLn(addr);
@@ -530,12 +529,17 @@ function createBlockClaimService(deps) {
             const p = { ln: ln, lnResetMs: toMs(rr.ln_reset_used), lnLockMs: 0, lnLockOwner: '', otherHolders: [] };
             if (validLn(ln)) {
                 // The address lock (lightning_addresses/{ln}) dates the first save.
-                const lock = await db.collection('lightning_addresses').doc(require('./faucetGuard').lockDocId(ln) || ln).get();
+                const fgLocks = require('./faucetGuard');
+                const lock = await db.collection('lightning_addresses').doc(fgLocks.lockDocId(ln) || ln).get();
                 if (lock.exists) {
                     const ld = lock.data() || {};
                     p.lnLockOwner = String(ld.uid || '');
                     p.lnLockMs = toMs(ld.lockedAt) || toMs(lock.createTime);
                 }
+                // Open point (c): legacy lock docs under old spellings.
+                const allLocks = await fgLocks.readAddressLocks(function (ref) { return ref.get(); }, db, ln, uids[i]);
+                if (allLocks.conflictUid) p.lnLockOwner = allLocks.conflictUid;
+                else if (!p.lnLockOwner && allLocks.owner) p.lnLockOwner = allLocks.owner;
                 // Other accounts holding the same address right now.
                 for (const field of ['lightningAddress', 'lightning', 'lnAddress']) {
                     const q = await db.collection('users').where(field, '==', ln).limit(5).get();
@@ -579,6 +583,8 @@ function createBlockClaimService(deps) {
         const provider = auth && auth.token && auth.token.firebase && auth.token.firebase.sign_in_provider;
         let ids = null;
         let reserved = false;
+        let favorSpikeRefusal = null;
+        let favorSpikeCommitted = null;
         let counterKeys = null;
         let amount = 0;
         const base = { uidMasked: maskUid(uid), uidHash: uid ? uidHash(uid) : '' };
@@ -611,10 +617,6 @@ function createBlockClaimService(deps) {
                 refuse('amount_invalid');
             }
 
-            {
-                const spike = await require('./payoutSpike').check(db, null, 0, 'favor');
-                if (!spike.ok) refuse('unavailable');
-            }
             const gate = await deps.accountGate(uid, context);
             if (!gate || !gate.ok) {
                 if (gate && gate.code === 'unavailable') refuse('unavailable');
@@ -690,6 +692,9 @@ function createBlockClaimService(deps) {
             const budgetRef = catchUp ? catchUpRef : monthRef;
             const haltRef = db.collection('sf_claim_counters').doc(FEE_HALT_DOC_ID);
             await db.runTransaction(async function (t) {
+                favorSpikeRefusal = null;
+                // NEW-3: spike buckets read before any write.
+                const spikeState = await require('./payoutSpike').readInTx(t, db, now());
                 const c = await t.get(claimRef);
                 const ud = await t.get(uidDayRef);
                 const sd = await t.get(siteDayRef);
@@ -750,6 +755,12 @@ function createBlockClaimService(deps) {
                     if (!rd.ok) refuse('account_blocked', { gate: rd.code, userMessage: rd.error });
                 }
                 const sharedPlan = budgetPre ? monthlyBudget.reserveIn(t, db, budgetPre, sharedSnap, amount) : null;
+                {
+                    // NEW-3: real block amount, checked and recorded in this transaction.
+                    const spikeRes = require('./payoutSpike').commitInTx(t, spikeState, amount, 'favor');
+                    favorSpikeCommitted = spikeRes.ok ? spikeRes : null;
+                    if (!spikeRes.ok) { favorSpikeRefusal = spikeRes; refuse('unavailable', { gate: spikeRes.code }); }
+                }
                 t.set(rampLedgerRef, require('./withdrawalRamp').reservePatch(), { merge: true });
                 if (sharedPlan && !sharedPlan.ok) refuse('monthly_budget');
                 const rec = {
@@ -771,7 +782,7 @@ function createBlockClaimService(deps) {
                 t.set(claimRef, { budget: rec.budget }, { merge: true });
             });
             reserved = true;
-            try { await require('./payoutSpike').record(db, null, amount); } catch (e) { /* counter only */ }
+            if (favorSpikeCommitted) await require('./payoutSpike').alertOnly(db, deps.admin || null, favorSpikeCommitted, 'favor');
 
             // opts.review: set the block aside for a person instead of letting
             // the player retry (counters are still released).
@@ -946,6 +957,11 @@ function createBlockClaimService(deps) {
             refuse('held_unknown');
         } catch (e) {
             const code = e instanceof ClaimRefusal ? e.code : 'pay_failed';
+            if (favorSpikeRefusal) {
+                const sr = favorSpikeRefusal;
+                favorSpikeRefusal = null;
+                await require('./payoutSpike').afterRefusal(db, deps.admin || null, sr);
+            }
             if (!(e instanceof ClaimRefusal)) console.error('[sfclaim] unexpected', e && e.message);
             if (['uid_daily_cap', 'site_daily_cap', 'monthly_cap', 'monthly_budget', 'catch_up_ceiling'].indexOf(code) !== -1) {
                 await alertOnce('cap_' + code, 'Favor payout cap hit: ' + code.replace(/_/g, ' ') +

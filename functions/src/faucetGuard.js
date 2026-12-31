@@ -21,15 +21,28 @@ function supportError(lead) {
     return lead + ' Email support at ' + SUPPORT_EMAIL + '.';
 }
 
+// Open point (b): the payment/stored form keeps the +tag, so the address is
+// paid exactly as entered. Only lock, rate-limit and dedupe keys strip it.
 function normalizeLightningAddress(raw) {
-    return canonicalLightningAddress(raw);
+    return canonicalLightningAddress(raw, { keepTag: true });
 }
 
 // Spam/Abuse A3: one canonical form for Lightning addresses, used for locks,
 // rate docs and comparisons. NFKC, trim, strip lightning:/mailto:, lowercase,
 // drop trailing dots on the domain, drop a +tag on the local part, and
 // punycode the domain. Falls back to trim+lowercase if a step cannot apply.
-function canonicalLightningAddress(raw) {
+function canonicalLightningAddress(raw, opts) {
+    let out = canonicalOnce(raw, opts);
+    // L1: repeat until stable (e.g. U+3002 becomes '.' only after punycode).
+    for (let i = 0; i < 4; i++) {
+        const again = canonicalOnce(out, opts);
+        if (again === out) break;
+        out = again;
+    }
+    return out;
+}
+
+function canonicalOnce(raw, opts) {
     let s = String(raw == null ? '' : raw);
     try { s = s.normalize('NFKC'); } catch (e) { /* keep */ }
     s = s.trim();
@@ -43,15 +56,16 @@ function canonicalLightningAddress(raw) {
     let local = s.slice(0, at);
     let domain = s.slice(at + 1);
     const plus = local.indexOf('+');
-    if (plus > 0) local = local.slice(0, plus);
+    if (plus > 0 && !(opts && opts.keepTag)) local = local.slice(0, plus);
     let port = '';
     const colon = domain.indexOf(':');
     if (colon !== -1) { port = domain.slice(colon); domain = domain.slice(0, colon); }
-    domain = domain.replace(/\.+$/, '');
+    domain = domain.replace(/[。｡．]/g, '.').replace(/\.+$/, '');
     try {
         const ascii = require('url').domainToASCII(domain);
         if (ascii) domain = ascii;
     } catch (e) { /* keep */ }
+    domain = domain.replace(/\.+$/, '');
     return local + '@' + domain + port;
 }
 
@@ -66,6 +80,79 @@ function lockDocId(addr) {
 // Legacy doc id as stored before canonicalization (trim + lowercase only).
 function legacyLockDocId(addr) {
     return String(addr == null ? '' : addr).trim().toLowerCase();
+}
+
+function usableDocId(id) {
+    return !!id && id.indexOf('/') === -1 && id.length <= 1500;
+}
+
+// Open point (c): doc ids to read for one address: the canonical lock id and
+// the legacy pre-canonical spelling (trim + lowercase of the raw address).
+function lockDocIds(rawAddr) {
+    const ids = [];
+    const c = lockDocId(rawAddr);
+    if (usableDocId(c)) ids.push(c);
+    const legacy = legacyLockDocId(rawAddr);
+    if (usableDocId(legacy) && ids.indexOf(legacy) === -1) ids.push(legacy);
+    // The stored payment form keeps a +tag; a legacy lock may sit under it.
+    const pay = normalizeLightningAddress(rawAddr);
+    if (usableDocId(pay) && ids.indexOf(pay) === -1) ids.push(pay);
+    // Old spellings that canonicalize to the same key: trailing dot on the
+    // domain, and lightning:/mailto: prefixes.
+    if (c) {
+        [c + '.', 'lightning:' + c, 'mailto:' + c].forEach(function (v) {
+            if (usableDocId(v) && ids.indexOf(v) === -1) ids.push(v);
+        });
+    }
+    return ids;
+}
+
+// reader(ref) -> snapshot (t.get inside a transaction, or ref.get()).
+// Returns { snaps, exists, owner, conflictUid, ids }.
+//   owner: uid on the canonical doc, else on a legacy doc
+//   conflictUid: uid of another account that owns ANY of the docs ('' if none)
+async function readAddressLocks(reader, db, rawAddr, callerUid) {
+    const ids = lockDocIds(rawAddr);
+    const snaps = [];
+    for (let i = 0; i < ids.length; i++) {
+        const snap = await reader(db.collection('lightning_addresses').doc(ids[i]));
+        snaps.push({ id: ids[i], snap: snap });
+    }
+    let owner = '';
+    let exists = false;
+    let conflictUid = '';
+    snaps.forEach(function (row, i) {
+        if (!row.snap || !row.snap.exists) return;
+        const u = String(((row.snap.data() || {}).uid) || '');
+        if (i === 0) exists = true;
+        if (!owner && u) owner = u;
+        if (u && u !== String(callerUid || '') && !conflictUid) conflictUid = u;
+    });
+    // Legacy locks saved under a +tag spelling (local+tag@domain): range read
+    // on document ids from 'local+' up to 'local+\uf8ff', same domain.
+    try {
+        const c = lockDocId(rawAddr);
+        const at = c.lastIndexOf('@');
+        const col = db.collection('lightning_addresses');
+        if (at > 0 && typeof col.orderBy === 'function') {
+            const local = c.slice(0, at);
+            const domain = c.slice(at);
+            const q = col.orderBy('__name__').startAt(local + '+').endAt(local + '+\uf8ff');
+            const qs = await reader(q);
+            const docs = qs && Array.isArray(qs.docs) ? qs.docs : [];
+            docs.forEach(function (d) {
+                const id = String(d.id || '').toLowerCase();
+                if (id.slice(-(domain.length + 1)) !== '+' + domain.slice(1) && id.slice(-domain.length) !== domain) return;
+                if (!id.endsWith(domain)) return;
+                const u = String(((typeof d.data === 'function' ? d.data() : {}) || {}).uid || '');
+                if (!owner && u) owner = u;
+                if (u && u !== String(callerUid || '') && !conflictUid) conflictUid = u;
+            });
+        }
+    } catch (e) { /* range read unavailable: direct ids still checked */ }
+    if (conflictUid) owner = conflictUid;
+    const canonical = snaps.length ? snaps[0].snap : null;
+    return { snaps: snaps, canonical: canonical, exists: exists || !!owner, owner: owner, conflictUid: conflictUid, ids: ids };
 }
 
 function validLightningAddress(addr) {
@@ -591,6 +678,8 @@ module.exports = {
     canonicalLightningAddress: canonicalLightningAddress,
     lockDocId: lockDocId,
     legacyLockDocId: legacyLockDocId,
+    lockDocIds: lockDocIds,
+    readAddressLocks: readAddressLocks,
     validLightningAddress: validLightningAddress,
     requireLightningAddress: requireLightningAddress,
     assessClaimAmount: assessClaimAmount,

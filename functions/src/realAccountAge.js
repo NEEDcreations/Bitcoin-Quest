@@ -70,10 +70,10 @@ function stampFor(user, authUser, nowMs, held) {
     const now = Number(nowMs) || Date.now();
     if (isHeld(authUser, held)) return now;
     const created = createdMsOf(authUser);
-    // Dec 31 2026 (Spam/Abuse A5): pre-cutoff accounts no longer get their
-    // creation age on a first stamp; the 7 days start now (server time).
-    if (Number.isFinite(created) && created <= now && now - created < FRESH_SIGNUP_MS
-        && !isPreCutoff(created)) return created;
+    // Dec 31 2026 (User Data/Backups): an unstamped account is stamped lazily
+    // from its Firebase Auth creation time, matching the backfill, so existing
+    // players are not reset to age 0. Held accounts start now.
+    if (Number.isFinite(created) && created <= now) return created;
     return now;
 }
 

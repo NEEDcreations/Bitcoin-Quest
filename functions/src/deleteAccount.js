@@ -999,7 +999,7 @@ const HISTORY_PERSONAL_KEYS = [
     'lnAddress', 'address', 'invoice', 'preimage', 'ip', 'clientIp', 'fingerprint', 'photoURL',
     'phone', 'phoneNumber',
 ];
-const HISTORY_UID_KEYS = ['uid', 'userId', 'ownerId', 'recipientId'];
+
 
 function historyUidHash(uid) {
     const crypto = require('crypto');

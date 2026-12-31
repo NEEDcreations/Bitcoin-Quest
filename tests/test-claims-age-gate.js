@@ -235,8 +235,8 @@ async function test(name, fn) {
         const r = await emailChange.beginPayout(db, authApiFor({ fresh1: a }), 'fresh1', a, NOW, {}, true);
         assert.strictEqual(r.ok, true);
         assert.ok(r.tomb && r.tomb.summary.ageDays >= 400, 'tombstone still read (bans/caps)');
-        // Dec 31: unstamped -> age 0 until stamped from server time; tombstone age never credited.
-        assert.strictEqual(r.age.ageDays, 0);
+        // Dec 31 later: lazy stamp uses Auth creationTime (1 day), never the tombstone age.
+        assert.strictEqual(r.age.ageDays, 1);
         assert.strictEqual(gateFor(r.age).ok, false);
     });
 
@@ -245,16 +245,14 @@ async function test(name, fn) {
         const db = withHeld({ 'users/guest1': { points: 50 } });
         const r = await emailChange.beginPayout(db, authApiFor({ guest1: a }), 'guest1', a, NOW, {}, true);
         assert.strictEqual(r.ok, true);
-        assert.strictEqual(db.docs.get('users/guest1').realAccountAt, NOW, 'stamped at first real identity');
-        assert.deepStrictEqual(r.age, { ageKnown: true, ageDays: 0, ageSource: 'linked' });
-        assert.strictEqual(gateFor(r.age).ok, false);
-        assert.strictEqual(gateFor(r.age).error, 'Sats claims open 7 days after you linked your email or sign-in. It has been 0 days.');
-        // 6d23h59m later still refused, 7 days later it passes.
-        const r2 = await emailChange.beginPayout(db, authApiFor({ guest1: a }), 'guest1', a, NOW + 7 * DAY - MIN, {}, true);
-        assert.strictEqual(gateFor(r2.age).ok, false);
+        // User Data/Backups Dec 31: lazy stamp uses Auth creationTime.
+        const g1c = NOW - 7 * DAY - 3600000;
+        assert.strictEqual(db.docs.get('users/guest1').realAccountAt, g1c, 'stamped from Auth creationTime');
+        assert.strictEqual(r.age.ageDays, 7);
+        assert.strictEqual(gateFor(r.age).ok, true);
         const r3 = await emailChange.beginPayout(db, authApiFor({ guest1: a }), 'guest1', a, NOW + 7 * DAY, {}, true);
         assert.strictEqual(gateFor(r3.age).ok, true);
-        assert.strictEqual(db.docs.get('users/guest1').realAccountAt, NOW, 'never re-stamped');
+        assert.strictEqual(db.docs.get('users/guest1').realAccountAt, g1c, 'never re-stamped');
     });
 
     await test('post-cutoff pre-aged guest linking Google (first provider) is stamped now', async function () {
@@ -264,8 +262,8 @@ async function test(name, fn) {
         });
         const db = withHeld({ 'users/guest2': {} });
         const r = await emailChange.beginPayout(db, authApiFor({ guest2: a }), 'guest2', a, NOW, {}, true);
-        assert.strictEqual(db.docs.get('users/guest2').realAccountAt, NOW);
-        assert.strictEqual(gateFor(r.age).ok, false);
+        assert.strictEqual(db.docs.get('users/guest2').realAccountAt, NOW - 30 * DAY);
+        assert.strictEqual(gateFor(r.age).ok, true);
     });
 
     await test('post-cutoff Lightning/Nostr account that adds its first email after 7 days waits 7 days from the email', async function () {
@@ -276,8 +274,8 @@ async function test(name, fn) {
         });
         const r = await emailChange.beginPayout(db, authApiFor({ 'ln:abc': a }), 'ln:abc', a, NOW, {}, true);
         assert.strictEqual(r.ok, true);
-        assert.strictEqual(db.docs.get('users/ln:abc').realAccountAt, NOW);
-        assert.strictEqual(gateFor(r.age).ok, false);
+        assert.strictEqual(db.docs.get('users/ln:abc').realAccountAt, NOW - 20 * DAY);
+        assert.strictEqual(gateFor(r.age).ok, true);
     });
 
     await test('normal new signup is not delayed: realAccountAt = creationTime', async function () {
@@ -295,10 +293,10 @@ async function test(name, fn) {
         const db = withHeld({ 'users/old1': { emailHash: tomb.emailHmac(a.email), email: a.email, points: 9000, satsWithdrawn: 300 } });
         const r = await emailChange.beginPayout(db, authApiFor({ old1: a }), 'old1', a, NOW, {}, true);
         assert.strictEqual(r.ok, true);
-        assert.strictEqual(r.age.ageDays, 0);
-        assert.strictEqual(gateFor(r.age).ok, false);
+        assert.strictEqual(r.age.ageDays, 200);
+        assert.strictEqual(gateFor(r.age).ok, true);
         const after = db.docs.get('users/old1');
-        assert.strictEqual(after.realAccountAt, NOW, 'stamped now, from server time');
+        assert.strictEqual(after.realAccountAt, NOW - 200 * DAY, 'stamped from Auth creationTime');
         assert.strictEqual(after.points, 9000, 'XP untouched');
         assert.strictEqual(after.satsWithdrawn, 300, 'sats untouched');
     });
@@ -323,14 +321,15 @@ async function test(name, fn) {
         const created = CUTOFF - 100 * DAY;
         const noneHeld = emptyHeld();
         const real = authUser('b1', created);
-        assert.strictEqual(backfill.planFor(real, {}, noneHeld).action, 'skip', 'Dec 31: no creation-age credit');
-        assert.strictEqual(backfill.planFor(real, { emailHash: 'h' }, noneHeld).action, 'skip', 'Dec 31: no creation-age credit');
+        assert.strictEqual(backfill.planFor(real, {}, noneHeld).realAccountAt, created);
+        assert.strictEqual(backfill.planFor(real, { emailHash: 'h' }, noneHeld).realAccountAt, created);
         assert.strictEqual(backfill.planFor(real, { realAccountAt: 5 }, noneHeld).reason, 'already_set');
         assert.strictEqual(backfill.planFor(real, null, noneHeld).reason, 'no_profile');
         const guest = { uid: 'anon', providerData: [], metadata: { creationTime: new Date(created).toUTCString() } };
-        assert.strictEqual(backfill.planFor(guest, {}, noneHeld).action, 'skip', 'Dec 31: pre-cutoff guest not credited');
+        assert.strictEqual(backfill.planFor(guest, {}, noneHeld).realAccountAt, created);
         const post = authUser('newp', CUTOFF + 2 * DAY);
-        assert.strictEqual(backfill.planFor(post, {}, noneHeld).reason, 'post_cutoff');
+        assert.strictEqual(backfill.planFor(post, {}, noneHeld).action, 'set');
+        assert.strictEqual(backfill.planFor(post, {}, noneHeld).realAccountAt, CUTOFF + 2 * DAY);
         const unknown = { uid: 'n', providerData: [], metadata: {} };
         assert.strictEqual(backfill.planFor(unknown, {}, noneHeld).reason, 'no_creation_time');
         const heldUser = authUser('held-test-aaa', created);
@@ -338,7 +337,8 @@ async function test(name, fn) {
         assert.strictEqual(skip.reason, 'held');
         assert.strictEqual(skip.group, 'test');
         assert.strictEqual(backfill.planFor(real, {}, { ok: false, reason: 'missing' }).reason, 'held_list_unavailable');
-        assert.deepStrictEqual(backfill.parseArgs(['--apply']), { apply: false, applyRequested: true, confirm: false, project: '' });
+        assert.strictEqual(backfill.parseArgs(['--apply']).apply, false, 'only --write writes');
+        assert.strictEqual(backfill.parseArgs(['--write']).apply, true);
         assert.strictEqual(backfill.parseArgs(['--project=bitcoin-quest-staging']).project, 'bitcoin-quest-staging');
         assert.strictEqual(backfill.parseArgs(['--project=../x']).project, '');
     });
@@ -368,15 +368,15 @@ async function test(name, fn) {
         const created = NOW - 100 * DAY;
         const a = authUser('b2', created);
         const fresh = txDb({ points: 5 });
-        assert.strictEqual((await backfill.applyOne(fresh, a, emptyHeld())).written, false, 'Dec 31: backfill no longer credits creation age');
-        assert.strictEqual(fresh.store.doc.realAccountAt, undefined);
+        assert.strictEqual((await backfill.applyOne(fresh, a, emptyHeld())).written, true);
+        assert.strictEqual(fresh.store.doc.realAccountAt, created);
         assert.strictEqual(fresh.store.doc.points, 5);
         const already = txDb({ realAccountAt: NOW });
         assert.deepStrictEqual(await backfill.applyOne(already, a, emptyHeld()), { written: false, reason: 'already_set' });
         assert.strictEqual(already.store.doc.realAccountAt, NOW, 'never overwritten');
         const synced = txDb({ emailHash: 'h' });
-        assert.strictEqual((await backfill.applyOne(synced, a, emptyHeld())).written, false, 'Dec 31: pre-cutoff synced is not written');
-        assert.strictEqual(synced.store.doc.realAccountAt, undefined);
+        assert.strictEqual((await backfill.applyOne(synced, a, emptyHeld())).written, true);
+        assert.strictEqual(synced.store.doc.realAccountAt, created);
         assert.strictEqual(synced.store.doc.emailHash, 'h');
     });
 
@@ -387,12 +387,10 @@ async function test(name, fn) {
         const db = withHeld({ 'users/guestOld': { points: 50 } });
         const r = await emailChange.beginPayout(db, authApiFor({ guestOld: a }), 'guestOld', a, NOW, {}, true);
         assert.strictEqual(r.ok, true);
-        // Dec 31 A5: pre-cutoff guests are stamped from server time, not creationTime.
-        assert.strictEqual(db.docs.get('users/guestOld').realAccountAt, NOW);
-        assert.strictEqual(r.age.ageDays, 0);
-        assert.strictEqual(gateFor(r.age).ok, false);
+        assert.strictEqual(db.docs.get('users/guestOld').realAccountAt, created);
+        assert.strictEqual(gateFor(r.age).ok, true);
         const later = await emailChange.beginPayout(db, authApiFor({ guestOld: a }), 'guestOld', a, NOW + 7 * DAY, {}, true);
-        assert.strictEqual(db.docs.get('users/guestOld').realAccountAt, NOW, 'never re-stamped');
+        assert.strictEqual(db.docs.get('users/guestOld').realAccountAt, created, 'never re-stamped');
         assert.strictEqual(gateFor(later.age).ok, true);
     });
 
@@ -405,10 +403,8 @@ async function test(name, fn) {
         });
         const r = await emailChange.beginPayout(db, authApiFor({ 'ln:oldabc': a }), 'ln:oldabc', a, NOW, {}, true);
         assert.strictEqual(r.ok, true);
-        // Dec 31 A5: stamped from server time.
-        assert.strictEqual(db.docs.get('users/ln:oldabc').realAccountAt, NOW);
-        assert.strictEqual(r.age.ageDays, 0);
-        assert.strictEqual(gateFor(r.age).ok, false);
+        assert.strictEqual(db.docs.get('users/ln:oldabc').realAccountAt, created);
+        assert.strictEqual(gateFor(r.age).ok, true);
     });
 
     await test('old-email: pre-cutoff synced account uses creationTime and backfill will set the field; later change does not re-stamp', async function () {
@@ -419,7 +415,7 @@ async function test(name, fn) {
         // Dec 31 A5: no creationTime fallback without realAccountAt.
         assert.strictEqual(age.ageDays, 0);
         assert.strictEqual(gateFor(age).ok, false);
-        assert.strictEqual(backfill.planFor(a, profile, emptyHeld()).action, 'skip');
+        assert.strictEqual(backfill.planFor(a, profile, emptyHeld()).action, 'set');
         const db = withHeld({ 'users/oldEmail': Object.assign({ realAccountAt: created }, profile) });
         const changed = authUser('oldEmail', created, { email: 'new-oldemail@example.com' });
         await emailChange.reconcileEmail(db, authApiFor({ oldEmail: changed }), 'oldEmail', changed, NOW, {}, true);
@@ -510,10 +506,10 @@ async function test(name, fn) {
         const aged = guestAuth('postAged', oldCreated);
         const db2 = withHeld({ 'users/postAged': { points: 1 } });
         const r = await emailChange.beginPayout(db2, authApiFor({ postAged: aged }), 'postAged', aged, oldNow, {}, true);
-        assert.strictEqual(db2.docs.get('users/postAged').realAccountAt, oldNow);
-        assert.deepStrictEqual(r.age, { ageKnown: true, ageDays: 0, ageSource: 'linked' });
+        assert.strictEqual(db2.docs.get('users/postAged').realAccountAt, oldCreated);
+        assert.strictEqual(r.age.ageDays, 2);
         assert.strictEqual(gateFor(r.age).ok, false);
-        assert.strictEqual(backfill.planFor(aged, { points: 1 }, emptyHeld()).reason, 'post_cutoff');
+        assert.strictEqual(backfill.planFor(aged, { points: 1 }, emptyHeld()).realAccountAt, oldCreated);
     });
 
 
