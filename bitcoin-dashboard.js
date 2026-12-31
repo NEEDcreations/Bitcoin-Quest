@@ -177,6 +177,10 @@ function fmtDollar(n) {
     if (n >= 1e3) return '$' + (n / 1e3).toFixed(0) + 'K';
     return '$' + Math.round(n);
 }
+function esc(value) {
+    var entities = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+    return String(value).replace(/[&<>"']/g, function(ch) { return entities[ch]; });
+}
 function fmtCompact(n) {
     if (n === null || n === undefined) return '—';
     if (n >= 1e18) return (n / 1e18).toFixed(2) + ' EH/s';
@@ -1527,33 +1531,102 @@ function _treasuryAsOfText(ms) {
     return 'Company data as of ' + when + ' · live feed unavailable';
 }
 
-function _renderTreasuryFromSnapshot(treasury, btcPrice) {
-    var container = document.getElementById('treasuryData');
-    if (!container) return;
-    var asOf = 0;
-    if (_treasuryHasCompanies(treasury)) {
-        var at = Number(treasury.asOf) || Date.now();
-        try { localStorage.setItem(TREASURY_LAST_GOOD_KEY, JSON.stringify({ treasury: treasury, at: at })); } catch (e) {}
-        if (treasury.stale) asOf = at;
-    } else {
-        var saved = null;
-        try { saved = JSON.parse(localStorage.getItem(TREASURY_LAST_GOOD_KEY) || 'null'); } catch (e) { saved = null; }
-        if (!saved || !_treasuryHasCompanies(saved.treasury)) {
-            container.innerHTML = '<div style="color:var(--text-faint);font-size:0.75rem;">Treasury data unavailable</div>';
-            return;
-        }
-        treasury = saved.treasury;
-        asOf = Number(saved.at) || Number(treasury.asOf) || 0;
-    }
+var TREASURY_COINGECKO_URL = 'https://api.coingecko.com/api/v3/companies/public_treasury/bitcoin';
+
+function _treasurySnapshotAsOfText(dateStr) {
+    var t = Date.parse(dateStr);
+    if (!isFinite(t)) return 'Company data · snapshot';
+    var pretty = new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+    return 'Company data as of ' + pretty + ' · snapshot';
+}
+
+function _paintTreasury(container, treasury, btcPrice, note) {
     _renderTreasury(container, {
         companies: treasury.companies,
         total_holdings: treasury.totalHoldings,
         total_value_usd: treasury.totalValueUsd
     }, btcPrice);
-    var note = asOf ? _treasuryAsOfText(asOf) : '';
     if (note) {
-        container.innerHTML += '<div class="treasury-asof" style="text-align:center;margin-top:6px;font-size:0.65rem;color:var(--text-faint);">' + note + '</div>';
+        container.innerHTML += '<div class="treasury-asof" style="text-align:center;margin-top:6px;font-size:0.65rem;color:var(--text-faint);">' + esc(note) + '</div>';
     }
+}
+
+function _fetchTreasuryDirect(container, btcPrice, hadSaved) {
+    if (typeof fetch !== 'function') return;
+    var timed = Promise.race([
+        fetch(TREASURY_COINGECKO_URL),
+        new Promise(function(_, rej) { setTimeout(function() { rej(new Error('timeout')); }, 8000); })
+    ]);
+    timed
+        .then(function(r) {
+            if (!r || !r.ok) throw new Error('HTTP ' + (r ? r.status : '0'));
+            return r.json();
+        })
+        .then(function(d) {
+            var companies = Array.isArray(d && d.companies) ? d.companies : [];
+            if (!companies.length) throw new Error('empty');
+            var top = [];
+            for (var i = 0; i < companies.length && top.length < 20; i++) {
+                var c = companies[i];
+                if (!c || typeof c !== 'object') continue;
+                var holdings = Number(c.total_holdings);
+                if (!Number.isFinite(holdings)) continue;
+                top.push({
+                    name: String(c.name == null ? '' : c.name).slice(0, 80),
+                    total_holdings: holdings
+                });
+            }
+            if (!top.length) throw new Error('empty');
+            var at = Date.now();
+            var live = {
+                totalHoldings: Number.isFinite(Number(d.total_holdings)) ? Number(d.total_holdings) : 0,
+                totalValueUsd: Number.isFinite(Number(d.total_value_usd)) ? Number(d.total_value_usd) : 0,
+                companies: top,
+                source: 'coingecko',
+                asOf: at
+            };
+            try { localStorage.setItem(TREASURY_LAST_GOOD_KEY, JSON.stringify({ treasury: live, at: at })); } catch (e) {}
+            _paintTreasury(container, live, btcPrice, '');
+        })
+        .catch(function() {
+            if (hadSaved) return;
+            fetch('data/treasury-snapshot.json?v=' + Math.floor(Date.now() / 3600000))
+                .then(function(r) {
+                    if (!r || !r.ok) throw new Error('HTTP ' + (r ? r.status : '0'));
+                    return r.json();
+                })
+                .then(function(snap) {
+                    if (!_treasuryHasCompanies(snap)) throw new Error('empty snapshot');
+                    _paintTreasury(container, snap, btcPrice, _treasurySnapshotAsOfText(snap.updated));
+                })
+                .catch(function() {
+                    container.innerHTML = '<div style="color:var(--text-faint);font-size:0.75rem;">Treasury data unavailable</div>';
+                });
+        });
+}
+
+function _renderTreasuryFromSnapshot(treasury, btcPrice) {
+    var container = document.getElementById('treasuryData');
+    if (!container) return;
+    if (_treasuryHasCompanies(treasury)) {
+        var at = Number(treasury.asOf) || Date.now();
+        try { localStorage.setItem(TREASURY_LAST_GOOD_KEY, JSON.stringify({ treasury: treasury, at: at })); } catch (e) {}
+        _paintTreasury(container, treasury, btcPrice, treasury.stale ? _treasuryAsOfText(at) : '');
+        return;
+    }
+    var saved = null;
+    try { saved = JSON.parse(localStorage.getItem(TREASURY_LAST_GOOD_KEY) || 'null'); } catch (e) { saved = null; }
+    var hasSaved = !!(saved && _treasuryHasCompanies(saved.treasury));
+    if (hasSaved) {
+        var savedAt = Number(saved.at) || Number(saved.treasury.asOf) || 0;
+        _paintTreasury(container, saved.treasury, btcPrice, savedAt ? _treasuryAsOfText(savedAt) : '');
+    } else if (typeof fetch !== 'function') {
+        container.innerHTML = '<div style="color:var(--text-faint);font-size:0.75rem;">Treasury data unavailable</div>';
+        return;
+    }
+    // Worker /btc-data omits treasury when CoinGecko 429s Cloudflare's shared edge IP;
+    // try a direct browser fetch (already allowed by CSP) and fall back to static snapshot.
+    _fetchTreasuryDirect(container, btcPrice, hasSaved);
 }
 
 // Government holdings (updated from bitcointreasuries.net — no free API, so semi-static)
@@ -1573,11 +1646,11 @@ function _renderTreasury(container, data, btcPrice) {
     var price = btcPrice || (totalCompany > 0 ? totalCompanyUsd / totalCompany : 0);
 
     var companyList = companies.map(function(c) {
-        return '<div style="display:flex;justify-content:space-between;padding:3px 0;font-size:0.7rem;"><span style="color:var(--text);">' + (c.name || '?') + '</span><span style="color:var(--accent);font-weight:700;">' + fmtNum(c.total_holdings) + ' BTC</span></div>';
+        return '<div style="display:flex;justify-content:space-between;padding:3px 0;font-size:0.7rem;"><span style="color:var(--text);">' + esc(c.name || '?') + '</span><span style="color:var(--accent);font-weight:700;">' + esc(fmtNum(c.total_holdings, 0)) + ' BTC</span></div>';
     }).join('');
 
     var govList = GOV_HOLDINGS.map(function(g) {
-        return '<div style="display:flex;justify-content:space-between;padding:3px 0;font-size:0.7rem;"><span style="color:var(--text);">' + g.name + '</span><span style="color:var(--accent);font-weight:700;">' + fmtNum(g.btc) + ' BTC</span></div>';
+        return '<div style="display:flex;justify-content:space-between;padding:3px 0;font-size:0.7rem;"><span style="color:var(--text);">' + esc(g.name) + '</span><span style="color:var(--accent);font-weight:700;">' + esc(fmtNum(g.btc, 0)) + ' BTC</span></div>';
     }).join('');
 
     var grandTotal = totalCompany + GOV_TOTAL;
@@ -1586,16 +1659,16 @@ function _renderTreasury(container, data, btcPrice) {
         '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:8px;">' +
             '<div style="text-align:center;padding:10px;background:rgba(99,102,241,0.06);border:1px solid rgba(99,102,241,0.2);border-radius:10px;">' +
                 '<div style="font-size:0.6rem;color:var(--text-faint);text-transform:uppercase;letter-spacing:1px;margin-bottom:4px;">🏢 Public Companies</div>' +
-                '<div style="font-size:1.1rem;font-weight:900;color:var(--heading);">' + fmtNum(totalCompany) + '</div>' +
-                '<div style="font-size:0.65rem;color:var(--text-muted);">BTC · ~' + fmtDollar(totalCompanyUsd || totalCompany * price) + '</div>' +
+                '<div style="font-size:1.1rem;font-weight:900;color:var(--heading);">' + esc(fmtNum(totalCompany, 0)) + '</div>' +
+                '<div style="font-size:0.65rem;color:var(--text-muted);">BTC · ~' + esc(fmtDollar(totalCompanyUsd || totalCompany * price)) + '</div>' +
             '</div>' +
             '<div style="text-align:center;padding:10px;background:rgba(234,179,8,0.06);border:1px solid rgba(234,179,8,0.2);border-radius:10px;">' +
                 '<div style="font-size:0.6rem;color:var(--text-faint);text-transform:uppercase;letter-spacing:1px;margin-bottom:4px;">🏛️ Governments</div>' +
-                '<div style="font-size:1.1rem;font-weight:900;color:var(--heading);">' + fmtNum(GOV_TOTAL) + '</div>' +
-                '<div style="font-size:0.65rem;color:var(--text-muted);">BTC · ~' + fmtDollar(GOV_TOTAL * price) + '</div>' +
+                '<div style="font-size:1.1rem;font-weight:900;color:var(--heading);">' + esc(fmtNum(GOV_TOTAL, 0)) + '</div>' +
+                '<div style="font-size:0.65rem;color:var(--text-muted);">BTC · ~' + esc(fmtDollar(GOV_TOTAL * price)) + '</div>' +
             '</div>' +
         '</div>' +
-        '<div style="text-align:center;margin-bottom:10px;font-size:0.6rem;color:var(--text-faint);">Total: ' + fmtNum(grandTotal) + ' BTC (' + (grandTotal / 21000000 * 100).toFixed(1) + '% of supply)</div>' +
+        '<div style="text-align:center;margin-bottom:10px;font-size:0.6rem;color:var(--text-faint);">Total: ' + esc(fmtNum(grandTotal, 0)) + ' BTC (' + esc((grandTotal / 21000000 * 100).toFixed(1)) + '% of supply)</div>' +
         '<div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">' +
             '<div style="background:rgba(99,102,241,0.04);border:1px solid rgba(99,102,241,0.15);border-radius:8px;padding:8px;">' +
                 '<div style="font-size:0.6rem;color:var(--text-faint);font-weight:700;margin-bottom:4px;">TOP 5 COMPANIES</div>' +
@@ -1613,31 +1686,50 @@ function _renderTreasury(container, data, btcPrice) {
     if (card) card.removeAttribute('onclick');
 }
 
-// ── Bitcoin ETF Holdings (loaded from data/etf-holdings.json, updated by cron) ──
-// Fallback data if JSON fetch fails
+// ── Bitcoin ETF Holdings (loaded from data/etf-holdings.json) ──
+// Verified US spot Bitcoin ETF issuer-filing snapshot (as of Dec 31, 2026):
+// Source: https://cryptoetf.today/en/bitcoin-etf-holdings (1,157,149 BTC across 13 funds),
+// cross-checked with https://charts.secretsatoshis.com/Bitcoin_ETF_Holdings.html (Dec 30, 2026).
 var ETF_HOLDINGS_FALLBACK = [
-    { ticker: 'IBIT', name: 'BlackRock', btc: 787044, color: '#6366f1' },
-    { ticker: 'FBTC', name: 'Fidelity', btc: 213399, color: '#22c55e' },
-    { ticker: 'GBTC', name: 'Grayscale', btc: 180584, color: '#eab308' },
-    { ticker: 'ARKB', name: 'ARK 21Shares', btc: 63920, color: '#f97316' },
-    { ticker: 'BITB', name: 'Bitwise', btc: 53930, color: '#06b6d4' }
+    { ticker: 'IBIT', name: 'BlackRock', btc: 703824, color: '#6366f1' },
+    { ticker: 'FBTC', name: 'Fidelity', btc: 173626, color: '#22c55e' },
+    { ticker: 'GBTC', name: 'Grayscale', btc: 115125, color: '#eab308' },
+    { ticker: 'BTC', name: 'Grayscale Mini', btc: 62188, color: '#f97316' },
+    { ticker: 'BITB', name: 'Bitwise', btc: 32775, color: '#06b6d4' }
 ];
-var ETF_TOTAL_BTC_FALLBACK = 1367239;
+var ETF_TOTAL_BTC_FALLBACK = 1157149;
+var ETF_UPDATED_FALLBACK = '2026-12-31T21:00:00Z';
+
+function _etfUpdatedLabel(updatedStr) {
+    var t = Date.parse(updatedStr || '');
+    if (!isFinite(t)) return 'Updated date unknown';
+    var pretty = new Date(t).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+    var days = Math.floor((Date.now() - t) / 86400000);
+    return days >= 3 ? ('Updated ' + pretty + ' · snapshot') : ('Updated ' + pretty);
+}
 
 function _renderEtfHoldings(btcPrice, supply) {
     var container = document.getElementById('etfHoldingsData');
     if (!container) return;
-    var price = btcPrice || parseFloat(localStorage.getItem('btc_last_price')) || 83000;
-    var totalSupply = supply || 19840000;
+    var price = btcPrice || parseFloat(localStorage.getItem('btc_last_price')) || 49502;
+    var totalSupply = supply || 20120000;
 
-    // Try to load from cached JSON first (instant render)
+    // Try to load from cached JSON first (instant render), preferring the newer of cache vs bundled snapshot
     var cached = null;
     try { cached = JSON.parse(localStorage.getItem('btc_etf_holdings_cache')); } catch(e) {}
-    if (cached && cached.holdings) _renderEtfData(container, cached.holdings, cached.totalBtc, price, totalSupply, cached.updated);
+    var fbTs = Date.parse(ETF_UPDATED_FALLBACK) || 0;
+    var cacheTs = (cached && cached.updated) ? (Date.parse(cached.updated) || 0) : 0;
+    var hasValidCache = !!(cached && Array.isArray(cached.holdings) && cached.holdings.length && cacheTs >= fbTs);
+    if (hasValidCache) {
+        _renderEtfData(container, cached.holdings, cached.totalBtc, price, totalSupply, cached.updated);
+    }
 
-    // Fetch fresh data from JSON file (updated by cron: scripts/update-etf-holdings.sh)
+    // Fetch fresh data from same-origin JSON snapshot
     fetch('data/etf-holdings.json?v=' + Math.floor(Date.now() / 3600000))
-        .then(function(r) { return r.json(); })
+        .then(function(r) {
+            if (!r || !r.ok) throw new Error('HTTP ' + (r ? r.status : '0'));
+            return r.json();
+        })
         .then(function(data) {
             if (data && data.holdings && data.holdings.length) {
                 try { localStorage.setItem('btc_etf_holdings_cache', JSON.stringify(data)); } catch(e) {}
@@ -1645,8 +1737,9 @@ function _renderEtfHoldings(btcPrice, supply) {
             }
         })
         .catch(function() {
-            // Use fallback if no cached data either
-            if (!cached) _renderEtfData(container, ETF_HOLDINGS_FALLBACK, ETF_TOTAL_BTC_FALLBACK, price, totalSupply, null);
+            if (!hasValidCache) {
+                _renderEtfData(container, ETF_HOLDINGS_FALLBACK, ETF_TOTAL_BTC_FALLBACK, price, totalSupply, ETF_UPDATED_FALLBACK);
+            }
         });
 }
 
@@ -1660,27 +1753,27 @@ function _renderEtfData(container, holdings, totalBtc, price, totalSupply, updat
         var aum = fmtDollar(etf.btc * price);
         return '<div style="margin-bottom:8px;">' +
             '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:3px;">' +
-                '<span style="font-size:0.72rem;font-weight:700;color:var(--text);">' + etf.ticker + ' <span style="font-weight:400;color:var(--text-muted);">' + etf.name + '</span></span>' +
-                '<span style="font-size:0.72rem;font-weight:800;color:var(--accent);">' + fmtNum(etf.btc) + ' BTC</span>' +
+                '<span style="font-size:0.72rem;font-weight:700;color:var(--text);">' + esc(etf.ticker) + ' <span style="font-weight:400;color:var(--text-muted);">' + esc(etf.name) + '</span></span>' +
+                '<span style="font-size:0.72rem;font-weight:800;color:var(--accent);">' + esc(fmtNum(etf.btc, 0)) + ' BTC</span>' +
             '</div>' +
             '<div style="display:flex;align-items:center;gap:6px;">' +
                 '<div style="flex:1;background:var(--border);height:5px;border-radius:3px;overflow:hidden;">' +
-                    '<div style="height:100%;background:' + etf.color + ';width:' + barW + '%;border-radius:3px;transition:width 0.5s;"></div>' +
+                    '<div style="height:100%;background:' + esc(typeof etf.color === 'string' && /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.test(etf.color) ? etf.color : '#6366f1') + ';width:' + esc(barW) + '%;border-radius:3px;transition:width 0.5s;"></div>' +
                 '</div>' +
-                '<span style="font-size:0.55rem;color:var(--text-faint);min-width:36px;text-align:right;">' + aum + '</span>' +
+                '<span style="font-size:0.55rem;color:var(--text-faint);min-width:36px;text-align:right;">' + esc(aum) + '</span>' +
             '</div>' +
         '</div>';
     }).join('');
 
     container.innerHTML =
         '<div style="text-align:center;margin-bottom:10px;">' +
-            '<div style="font-size:1.2rem;font-weight:900;color:var(--heading);">' + fmtNum(totalBtc) + ' BTC</div>' +
-            '<div style="font-size:0.72rem;color:#f59e0b;font-weight:700;margin-top:2px;">' + (updatedStr ? _snapshotAsOf(updatedStr) : 'As-of date missing') + '</div>' +
-            '<div style="font-size:0.65rem;color:var(--text-muted);">~' + fmtDollar(totalAum) + ' AUM · ' + supplyPct + '% of supply held in ETFs</div>' +
+            '<div style="font-size:1.2rem;font-weight:900;color:var(--heading);">' + esc(fmtNum(totalBtc, 0)) + ' BTC</div>' +
+            '<div style="font-size:0.72rem;color:#f59e0b;font-weight:700;margin-top:2px;">' + esc(_etfUpdatedLabel(updatedStr)) + '</div>' +
+            '<div style="font-size:0.65rem;color:var(--text-muted);">~' + esc(fmtDollar(totalAum)) + ' AUM · ' + esc(supplyPct) + '% of supply held in ETFs</div>' +
         '</div>' +
         '<div style="padding:0 4px;">' + listHtml + '</div>' +
         '<div style="text-align:center;margin-top:8px;font-size:0.55rem;color:var(--text-faint);">' +
-            'SEC filings + <a href="https://www.coinglass.com/BitcoinETF" target="_blank" rel="noopener" style="color:var(--accent);">CoinGlass</a>' +
+            'Issuer filings · <a href="https://cryptoetf.today/en/bitcoin-etf-holdings" target="_blank" rel="noopener" style="color:var(--accent);">cryptoetf.today</a>' +
         '</div>';
 }
 
