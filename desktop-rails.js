@@ -518,9 +518,16 @@
     // ---- paint: BTC from nacho-live's existing poll ----
     function paintBtc() {
         var d = window._btcData || {};
+        var price = Number(d.price) || 0, height = Number(d.height) || 0;
+        if (!price || !height) {
+            try {
+                if (!price) price = parseFloat(localStorage.getItem('btc_last_price')) || 0;
+                if (!height) height = parseInt(localStorage.getItem('btc_last_height'), 10) || 0;
+            } catch (e) {}
+        }
         var p = $('bqRailPrice'), b = $('bqRailBlock');
-        if (p) p.textContent = d.price ? '$' + Math.round(d.price).toLocaleString() : '—';
-        if (b) b.textContent = d.height ? Number(d.height).toLocaleString() : '—';
+        if (p) p.textContent = price > 0 ? '$' + Math.round(price).toLocaleString() : '—';
+        if (b) b.textContent = height > 0 ? Number(height).toLocaleString() : '—';
         layoutBtc();
     }
 
@@ -601,6 +608,7 @@
             obs.push(ro);
         }
         document.addEventListener('bq:chat-preview', paintChat);
+        document.addEventListener('bq:btc-data', paintBtc);
         document.addEventListener('visibilitychange', syncChatPreview);
         previewWasVisible = chatPreviewVisible();
         timers.push(setInterval(function () {
@@ -639,6 +647,7 @@
         obs.forEach(function (o) { o.disconnect(); }); obs = [];
         timers.forEach(clearInterval); timers = [];
         document.removeEventListener('bq:chat-preview', paintChat);
+        document.removeEventListener('bq:btc-data', paintBtc);
         document.removeEventListener('visibilitychange', syncChatPreview);
         previewWasVisible = false;
         clearPreviewRetry();

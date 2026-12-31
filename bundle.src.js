@@ -6991,11 +6991,16 @@ async function fetchLiveData() {
         window._btcData.price = nachoLiveData.price;
         window._btcData.height = nachoLiveData.blockHeight;
         window._btcData.lastUpdate = now;
+        try {
+            if (nachoLiveData.price) localStorage.setItem('btc_last_price', String(nachoLiveData.price));
+            if (nachoLiveData.blockHeight) localStorage.setItem('btc_last_height', String(nachoLiveData.blockHeight));
+        } catch (e) {}
         
         if (nachoLiveData.blockHeight) {
             const nextHalving = Math.ceil(nachoLiveData.blockHeight / 210000) * 210000;
             window._btcData.halvingBlocks = nextHalving - nachoLiveData.blockHeight;
         }
+        try { document.dispatchEvent(new CustomEvent('bq:btc-data')); } catch (e) {}
     } catch (e) {
         console.log('Nacho live data fetch error:', e);
     }
@@ -7024,6 +7029,7 @@ function initTicker() {
         var existing = document.getElementById('btcTicker');
         if (existing) existing.remove();
         document.body.classList.remove('ticker-visible');
+        fetchLiveData();
         return;
     }
 
