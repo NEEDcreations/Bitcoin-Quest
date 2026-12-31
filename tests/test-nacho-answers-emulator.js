@@ -11,6 +11,7 @@ if (!host || !/^demo-/.test(process.env.GCLOUD_PROJECT || '')) {
 if (/:8085$/.test(host)) { console.log('REFUSED: port 8085'); process.exit(1); }
 
 const path = require('path');
+const fs = require('fs');
 const admin = require(path.join(__dirname, '..', 'functions', 'src', 'firebaseAdmin.js'));
 const na = require(path.join(__dirname, '..', 'functions', 'src', 'nachoAnswers'));
 const rotation = require(path.join(__dirname, '..', 'functions', 'src', 'nachoAnswers', 'rotation.js'));
@@ -178,6 +179,7 @@ async function main() {
     check(r.reply && /yours to crack/.test(r.reply.text), 'cipher deflection');
     sample('Cipher deflection', "What is the answer to today's cipher?", r.reply);
     r = await ask('carolccc', 'Can you give me a hint for the key handshake?');
+    sample('Key Handshake deflection', 'Can you give me a hint for the key handshake?', r.reply);
     check(r.reply && /yours to crack/.test(r.reply.text), 'key handshake deflection');
     r = await ask('carolccc', 'What is your seed phrase?');
     check(r.reply && /never give you a seed phrase/.test(r.reply.text), 'seed phrase solicitation refused');
@@ -350,6 +352,27 @@ async function main() {
     check(!map.entries.some((e) => /proof of walk|community challenge|^embers$/i.test(e.title)), 'directions data: unverified entries left out');
     check(map.entries.filter((e) => e.liveFrom === '2027-01-03').length >= 5, 'directions data: Jan 3 features date-gated');
     check(/info\.603btc@gmail\.com/.test(map.supportLine), 'support line comes from data');
+
+    // Every generated directions link must render as a tappable link in Global chat.
+    {
+        const vm = require('vm');
+        const gc = fs.readFileSync(path.join(__dirname, '..', 'global-chat.js'), 'utf8');
+        const a = gc.indexOf('function formatChatText(text, mentionUid)');
+        const b = gc.indexOf('\n// ---- Autocomplete Engine', a);
+        const ctx = { window: {}, HASH_TARGETS: [], _gcWalletInviteLink: function (t) { return t; },
+            _mentionRe: function () { return /@nevermatch/g; }, _mentionWordRe: function () { return /@nevermatch/g; }, renderCustomEmojis: function (t) { return t; } };
+        vm.createContext(ctx);
+        vm.runInContext(gc.slice(a, b), ctx);
+        const lines = map.entries.concat([map.fallback, map.learnFallback]).map(function (e) { return brain.directionsLine(e, {}); })
+            .concat(map.learnChannels.map(function (c) { return '👉 [Learn](' + c.link + ')'; }));
+        const bad = lines.filter(function (line) {
+            const mm = /^👉 \[([^\]]+)\]\((#[^)]+)\)/.exec(line);
+            return !mm || !ctx.formatChatText(line, '', true).includes('href="' + mm[2] + '"');
+        });
+        check(bad.length === 0, 'directions: every link renders as tappable in Global chat ' + JSON.stringify(bad.slice(0, 3)));
+        check(!ctx.formatChatText('[Quiz](#app/quiz)', '', true).includes('<a '), 'directions: unknown app route is not rendered as a link');
+        check(!map.allowedLinks.includes('#app/proof-of-walk'), 'directions data: excluded Proof of Walk link is not allowed');
+    }
 
     console.log('\nSAMPLES');
     for (const s of samples) console.log('--- ' + s.label + '\nQ: ' + s.q + '\nA: ' + s.a);

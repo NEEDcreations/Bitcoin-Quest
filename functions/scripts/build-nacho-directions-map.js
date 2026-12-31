@@ -190,7 +190,8 @@ for (const e of out) {
     e.keywords = [...kws];
 }
 
-const allowedLinks = [...allowed].filter((l) => BANNED.indexOf(l) === -1).sort();
+const usedLinks = new Set(out.map((e) => e.link).concat(learn.map((c) => c.link)).filter(Boolean));
+const allowedLinks = [...allowed].filter((l) => BANNED.indexOf(l) === -1 && usedLinks.has(l)).sort();
 const doc = {
     _comment: 'Generated from Chat/DMs nacho-directions-map.md by functions/scripts/build-nacho-directions-map.js. Edit the .md and regenerate, or edit this JSON; code does not need to change. Links and steps are not yet verified in the live app.',
     source: path.basename(input),

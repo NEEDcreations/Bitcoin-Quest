@@ -821,7 +821,7 @@ function renderChatMessages(msgs) {
                 html += '<img src="' + esc(mediaSrc) + '" onclick="enlargeChatImage(this.src)" style="max-width:100%;max-height:200px;border-radius:8px;margin-top:2px;display:block;cursor:pointer;" loading="lazy" onerror="this.style.display=\'none\'">';
             };
         } else {
-            html += isOfficialUpdatesSender(m) ? officialChatBodyMarkup('', m.editCount) : '<div class="notranslate" translate="no" style="color:var(--text);font-size:0.85rem;line-height:1.5;word-break:break-word;">' + formatChatText(esc(_gcSeedMask(m.text || '')), m.mentionUid) + (m.editCount ? ' <span style="font-size:0.6rem;color:var(--text-faint);font-style:italic;">(edited)</span>' : '') + '</div>';
+            html += isOfficialUpdatesSender(m) ? officialChatBodyMarkup('', m.editCount) : '<div class="notranslate" translate="no" style="color:var(--text);font-size:0.85rem;line-height:1.5;word-break:break-word;">' + formatChatText(esc(_gcSeedMask(m.text || '')), m.mentionUid, m.uid === 'nacho-bot' && m.nachoAnswer === true) + (m.editCount ? ' <span style="font-size:0.6rem;color:var(--text-faint);font-style:italic;">(edited)</span>' : '') + '</div>';
         }
         var reactions = m.reactions || {};
         var hasReactions = Object.keys(reactions).length > 0;
@@ -1197,18 +1197,35 @@ function _gcWalletInviteLink(text, links) {
     return text.slice(0, text.length - TIP_WALLET_INVITE_WORDS.length) + placeholder;
 }
 function formatChatText(text, mentionUid) {
+    var nachoAnswer = arguments[2] === true;
     // Inline images/GIFs: render as image if it's a direct image URL
     text = text.replace(/(https?:\/\/[^\s<]+\.(?:gif|png|jpg|jpeg|webp)(?:\?[^\s<]*)?)/gi, function(url) {
         return '<a href="' + url + '" target="_blank" rel="noopener"><img src="' + url + '" style="max-width:100%;max-height:200px;border-radius:8px;margin-top:4px;display:block;cursor:pointer;" loading="lazy" onerror="this.style.display=\'none\';this.nextSibling.style.display=\'inline\'"><span style="display:none;color:var(--accent);word-break:break-all;">' + url + '</span></a>';
     });
     // Regular URLs (non-image)
     text = text.replace(/(https?:\/\/[^\s<]+)(?![^<]*<\/a>)/g, '<a href="$1" target="_blank" rel="noopener" style="color:var(--accent);word-break:break-all;">$1</a>');
+    // Direct #app/<id> links used by Nacho's directions map. Only these are clickable.
+    var _GC_NACHO_APP_ROUTES = ["app/age-check","app/badges","app/buddy","app/channels","app/charity","app/ciphers","app/citadel","app/closet","app/donate","app/eli5","app/exploration-map","app/faction","app/flashcards","app/gifts","app/home","app/hot-topics","app/inventory","app/keys","app/leaderboard","app/mini-nacho","app/nook","app/notifications","app/partnership","app/patch-notes","app/peers","app/predictions","app/prefs","app/profile-picture","app/quiz-me","app/raffle","app/raid","app/random","app/referral","app/resets","app/sats-vs-bits","app/say-hi","app/scholar","app/security","app/settings","app/shortcuts","app/signal","app/signin","app/story","app/streak-freeze","app/tctv-watch","app/tickets","app/tips","app/wheel","app/xp"];
+    function _gcNachoAppRoute(route) { return _GC_NACHO_APP_ROUTES.indexOf(route) !== -1; }
+    function _gcOpenNachoRoute(route) {
+        if (window._chatOverlayOpen && typeof toggleChatOverlay === 'function') toggleChatOverlay();
+        if (_gcNachoAppRoute(route) || route === 'faq' || route === 'daily-quiz') {
+            if (typeof window.bqRouteHash === 'function' && window.bqRouteHash(route)) return;
+        }
+        if (route === 'sats' && typeof showSettings === 'function') { showSettings(); setTimeout(function() { if (typeof showSettingsPage === 'function') showSettingsPage('sats'); }, 120); return; }
+        if (route === 'dashboard' && typeof toggleDashboard === 'function') { toggleDashboard(); return; }
+        if (route === 'proof-of-play' && typeof enterProofOfPlay === 'function') { enterProofOfPlay(); return; }
+        var target = '#' + route;
+        if (window.location.hash === target) window.dispatchEvent(new HashChangeEvent('hashchange'));
+        else window.location.hash = target;
+    }
+    if (typeof window !== 'undefined') window.bqOpenNachoChatRoute = _gcOpenNachoRoute;
     // Markdown-style in-app links: [Link Text](#route)
     // Store placeholders to survive the on* sanitizer, then restore after
     var _inAppLinks = [];
     var _safeMentions = [];
     text = text.replace(/\[([^\]]+)\]\(#([a-zA-Z0-9_\/-]+)\)/g, function(match, label, route) {
-        if (!/^(?:[A-Za-z0-9_-]+|forum\/post\/[A-Za-z0-9_-]{1,256}|marketplace\/listing\/[A-Za-z0-9_-]{1,128}|topic\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+(?:\/\d+\/[a-z0-9]{8})?)$/.test(route)) return label;
+        if (!/^(?:[A-Za-z0-9_-]+|forum\/post\/[A-Za-z0-9_-]{1,256}|marketplace\/listing\/[A-Za-z0-9_-]{1,128}|topic\/[A-Za-z0-9_-]+\/[A-Za-z0-9_-]+(?:\/\d+\/[a-z0-9]{8})?)$/.test(route) && !_gcNachoAppRoute(route)) return label;
         var _deepId = '';
         var _action;
         if (route.indexOf('forum/post/') === 0) {
@@ -1235,6 +1252,8 @@ function formatChatText(text, mentionUid) {
             _action = "event.preventDefault();if(typeof showQuestHub==='function')showQuestHub();window._questHubTab='favor';setTimeout(function(){if(typeof _renderQuestHubTab==='function')_renderQuestHubTab();},100);";
         } else if (route === 'questhub' || route === 'raid' || route === 'raid-hub') {
             _action = "event.preventDefault();if(typeof openRaidHub==='function')openRaidHub();";
+        } else if (_gcNachoAppRoute(route) || (nachoAnswer && ['faq', 'sats', 'daily-quiz', 'dashboard', 'proof-of-play', 'meetup-builder'].indexOf(route) !== -1)) {
+            _action = "event.preventDefault();window.bqOpenNachoChatRoute('" + route + "');";
         } else {
             _action = "event.preventDefault();if(typeof go==='function')go('" + route + "');";
         }
@@ -1500,6 +1519,33 @@ window._scrollToChatMsg = function(msgId, _tries) {
     if (typeof showToast === 'function') showToast('That message is too old to show here', 2500);
 };
 
+// #chat?m=<message id> opens Global chat and highlights that message (used in Nacho's DMs to the team).
+(function () {
+    if (typeof window === 'undefined' || typeof window.addEventListener !== 'function' || typeof document === 'undefined') return;
+    var seq = 0;
+    function openLinkedMessage() {
+        var m = /^#chat\?m=([A-Za-z0-9_%-]{1,400})$/.exec((window.location && window.location.hash) || '');
+        if (!m) return;
+        var id;
+        try { id = decodeURIComponent(m[1]); } catch (e) { return; }
+        var mine = ++seq, tries = 0, opened = false;
+        var timer = setInterval(function () {
+            if (mine !== seq) { clearInterval(timer); return; }
+            tries++;
+            if (!opened && typeof window.renderChatHub === 'function' && document.getElementById('forumContainer') && document.getElementById('home') && document.getElementById('hero') && document.getElementById('msgs')) {
+                opened = true;
+                window.renderChatHub('global');
+            }
+            var box = document.getElementById('globalChatMessages') || document.getElementById('chatMessages');
+            if (opened && box && typeof _gcFindMsgRow === 'function' && _gcFindMsgRow(box, id)) {
+                clearInterval(timer);
+                window._scrollToChatMsg(id);
+            } else if (tries >= 30) clearInterval(timer);
+        }, 400);
+    }
+    window.addEventListener('hashchange', openLinkedMessage);
+    setTimeout(openLinkedMessage, 1500);
+})();
 // ---- Reply Handling ----
 window.setChatReply = function(msgId, name, preview) {
     _replyTo = {_id: msgId, name: name, text: preview};
