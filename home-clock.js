@@ -216,9 +216,10 @@
                 !doc.documentElement.classList.contains('bq-rails-off') &&
                 !(home && home.classList.contains('bq-rails-off'));
             if (rails) {
-                if (card.parentNode !== right) {
-                    right.insertBefore(card, railAnchor && railAnchor.parentNode === right ? railAnchor : null);
-                }
+                // Top of the right rail: the fixed Invite pill sits over the lower part
+                // of the rail, so the block height, clocks, countdowns and link start clear of it.
+                if (right.firstElementChild !== card) right.insertBefore(card, right.firstElementChild);
+
                 card.classList.remove('bqc-center');
             } else {
                 if (card.parentNode !== anchor.parentNode) anchor.parentNode.insertBefore(card, anchor);
