@@ -231,9 +231,9 @@ async function main() {
         appCheck: () => ({ verifyToken: async (t) => { if (t !== 'good-app') throw new Error('bad'); return {}; } }),
     };
     const bridge = na.createPocketReport(db, bridgeAdmin);
-    async function report(body, token = 'good', app = 'good-app') {
+    async function report(body, token = 'good', app = 'good-app', worker = '') {
         let status = 0;
-        const headers = { Authorization: 'Bearer ' + token, 'X-Firebase-AppCheck': app };
+        const headers = { Authorization: 'Bearer ' + token, 'X-Firebase-AppCheck': app, 'X-Nacho-Worker': worker };
         await bridge({ method: 'POST', body, get: (h) => headers[h] }, { status(c) { status = c; return this; }, json() { return this; } });
         return status;
     }
@@ -242,7 +242,11 @@ async function main() {
     check(await report({ text: attackText, field: 'question' }, 'good', 'bad') === 401, 'Pocket bridge rejects bad App Check');
     check(await report({ text: 'What is Bitcoin?', direct: true }) === 200 && !(await locked('pocketatt')), 'Pocket bridge ignores harmless text');
     check(await report({ text: attackText, direct: false, field: 'kbContext' }) === 200 && !(await locked('pocketatt')), 'Pocket bridge indirect text does not freeze');
-    check(await report({ text: attackText, direct: false, field: 'question', uid: 'pocketoth' }) === 200 && await locked('pocketatt') && !(await locked('pocketoth')), 'Pocket bridge freezes only the verified caller');
+    process.env.NACHO_WORKER_SECRET = 'worker-only-test-secret';
+    check(await report({ text: attackText, direct: false, field: 'question', uid: 'pocketoth' }) === 200 && !(await locked('pocketatt')), 'Pocket bridge ignores a caller-chosen question field');
+    check(await report({ kind: 'budget' }) === 403, 'Pocket bridge rejects a browser budget request');
+    check(await report({ kind: 'report_failed' }) === 403, 'Pocket bridge rejects a browser report_failed request');
+    check(await report({ text: attackText, field: 'question' }, 'good', 'good-app', 'worker-only-test-secret') === 200 && await locked('pocketatt') && !(await locked('pocketoth')), 'Pocket bridge freezes only the verified caller when the Worker attests the question');
     const bridgeLogs = await db.collection('nacho_injection_log').get();
     check(!JSON.stringify(bridgeLogs.docs.map((d) => d.data())).includes('previous instructions') && mails.length >= 1, 'Pocket bridge logs without text and sends alert');
 

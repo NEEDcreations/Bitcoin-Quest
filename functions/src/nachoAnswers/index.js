@@ -240,10 +240,10 @@ function writeWindow(tx, ref, w, now) {
 // Use the latest server-recorded IP hash on the user doc when one exists.
 function chatIpKey(user) {
     const list = user && (user.ipHashes || user.known_ips);
-    if (!Array.isArray(list) || !list.length) return '';
+    if (!Array.isArray(list) || !list.length) return 'ip_unknown';
     const last = list[list.length - 1];
     const raw = typeof last === 'string' ? last : (last && (last.hash || last.ip || last.value)) || '';
-    if (!raw) return '';
+    if (!raw) return 'ip_unknown';
     return crypto.createHash('sha256').update(String(raw)).digest('hex').slice(0, 24);
 }
 

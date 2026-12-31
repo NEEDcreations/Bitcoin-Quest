@@ -10997,8 +10997,9 @@ exports.flushNachoAttackDigest = onSchedule({
 });
 
 // Pocket Nacho sends blocked requests here for the shared log, alerts and freeze rules.
+const nachoWorkerSecret = defineSecret('NACHO_WORKER_SECRET');
 exports.reportPocketNachoAttack = require('firebase-functions/v2/https').onRequest({
-    region: 'us-central1', secrets: [nachoMailUser, nachoMailPass], maxInstances: 5, timeoutSeconds: 30,
+    region: 'us-central1', secrets: [nachoMailUser, nachoMailPass, nachoWorkerSecret], maxInstances: 5, timeoutSeconds: 30,
 }, async (req, res) => require('./src/nachoAnswers').createPocketReport(db, admin)(req, res));
 
 // Nacho answers every question in Global chat. Server-only; kill switch

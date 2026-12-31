@@ -255,10 +255,23 @@ const admin = { firestore: { FieldValue: { serverTimestamp: () => 1, arrayUnion:
     const topic = fs.readFileSync(path.join(root, 'functions/src/topicDiscussion.js'), 'utf8');
     check(topic.includes("headers.Authorization = 'Bearer ' + input.idToken") && topic.includes("headers['X-Firebase-AppCheck'] = input.appCheckToken"), 'topic discussion forwards ID token and App Check');
     const bridge = fs.readFileSync(path.join(G, 'pocketReport.js'), 'utf8');
-    check(bridge.includes("const direct = field === 'question'") && !bridge.includes('body.direct'), 'bridge sets direct from the field, not the client flag');
+    check(bridge.includes('fromWorker') && !bridge.includes('body.direct'), 'bridge sets direct only when the Worker attests the question');
     const answers = fs.readFileSync(path.join(root, 'functions/src/nachoAnswers/index.js'), 'utf8');
     check(answers.includes("kids = age !== 'adult'"), 'chat treats non-adult age as minor');
     check(answers.includes('Internal marker'), 'chat prompt carries the canary');
+
+
+    const answersSrc = fs.readFileSync(path.join(__dirname, '..', 'functions/src/nachoAnswers/index.js'), 'utf8');
+    check(answersSrc.includes("return 'ip_unknown'"), 'chat accounts with no IP hash share the unknown IP bucket');
+    const qaSrc = fs.readFileSync(path.join(__dirname, '..', 'nacho-qa.js'), 'utf8');
+    check(qaSrc.includes('res.status === 429 || res.status >= 500'), 'client treats 429 and 500 as silence');
+    const bridgeSrc = fs.readFileSync(path.join(G, 'pocketReport.js'), 'utf8');
+    check(bridgeSrc.includes('fromWorker') && bridgeSrc.includes('NACHO_WORKER_SECRET'), 'bridge budget and field need the Worker credential');
+    const workerSrc = fs.readFileSync(path.join(__dirname, '..', 'workers/nacho-search/worker.js'), 'utf8');
+    const qAt = workerSrc.indexOf("classify(question, { field: 'question' })");
+    const rlAt = workerSrc.indexOf('Rate limit after the question is classified');
+    check(qAt > 0 && rlAt > qAt, 'Pocket classifies the question before the rate limit');
+    check(workerSrc.includes('let kbOnly = false;') && workerSrc.includes('reserveSharedModel(env, idTok, appTok)'), 'Pocket reserves the model budget inside the model call');
 
     console.log('GUARD UNIT RESULT ' + pass + ' passed, ' + fail + ' failed');
     process.exit(fail ? 1 : 0);

@@ -4590,7 +4590,7 @@ async function nachoAIAnswer(question, callback) {
         .then(function(res) {
             var data = res.data;
             if (timeoutId) clearTimeout(timeoutId);
-            if ((data && (data.blocked === true || data.signInRequired === true)) || res.status === 401) {
+            if ((data && (data.blocked === true || data.signInRequired === true)) || res.status === 401 || res.status === 429 || res.status >= 500) {
                 window._bqLastKbId = '';
                 callback(NACHO_SERVER_BLOCKED);
                 return;
@@ -4663,7 +4663,7 @@ async function nachoConvoAIAnswer(question, callback) {
         .then(function(res) {
             var data = res.data;
             if (timeoutId) clearTimeout(timeoutId);
-            if ((data && (data.blocked === true || data.signInRequired === true)) || res.status === 401) {
+            if ((data && (data.blocked === true || data.signInRequired === true)) || res.status === 401 || res.status === 429 || res.status >= 500) {
                 callback(NACHO_SERVER_BLOCKED);
                 return;
             }

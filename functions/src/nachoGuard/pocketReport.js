@@ -34,6 +34,12 @@ function createPocketReportHandler(deps) {
             if (!uid || (who.firebase && who.firebase.sign_in_provider === 'anonymous')) return res.status(401).json({ ok: false });
             const body = req.body && typeof req.body === 'object' ? req.body : {};
             const now = Date.now();
+            const workerSecret = String(process.env.NACHO_WORKER_SECRET || '');
+            const workerHeader = String(req.get('X-Nacho-Worker') || '');
+            const fromWorker = workerSecret.length >= 16 && workerHeader === workerSecret;
+            if (body.kind === 'budget' || body.kind === 'report_failed') {
+                if (!fromWorker) return res.status(403).json({ ok: false });
+            }
             if (body.kind === 'budget') {
                 const config = await loadConfig(db);
                 const L = config.guardLimits || limits.DEFAULT_LIMITS;
@@ -62,8 +68,10 @@ function createPocketReportHandler(deps) {
             if (!rl.ok) return res.status(429).json({ ok: false });
 
             // The server decides whether the text is the author's own question.
-            const field = body.field === 'question' ? 'question' : (body.field === 'lang' ? 'lang' : body.field === 'kbContext' || body.field === 'appKnowledge' ? 'kbEntry' : 'thread');
-            const direct = field === 'question';
+            // The caller never chooses the field. Only the Worker, with its own credential, can mark a report as the author's question.
+            const claimed = fromWorker && body.field === 'question' ? 'question' : 'thread';
+            const field = claimed;
+            const direct = fromWorker && field === 'question';
             const v = await policy.classify(text, { field });
             if (v.level !== 'block' && v.level !== 'refuse') return res.status(200).json({ ok: true });
             const snap = await db.collection('users').doc(uid).get();
