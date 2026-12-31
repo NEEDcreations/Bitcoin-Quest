@@ -1321,7 +1321,7 @@ function getBadgeHTML() {
         '<input id="badgeSearchInput" type="text" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="badgeSearchResults" placeholder="🔍 Search badges..." oninput="window._badgeSearch(this.value)" style="width:100%;padding:10px 36px 10px 14px;background:var(--input-bg,#111);border:1px solid var(--border);border-radius:10px;color:var(--text);font-size:16px;font-family:inherit;outline:none;box-sizing:border-box;">' +
         '<button type="button" onclick="document.getElementById(\'badgeSearchInput\').value=\'\';window._badgeSearch(\'\')" style="position:absolute;right:10px;top:50%;transform:translateY(-50%);background:none;border:none;color:var(--text-faint);font-size:1rem;cursor:pointer;padding:0;line-height:1;">✕</button>' +
         '</div>' +
-        '<div id="badgeSearchResults" role="listbox" style="display:none;position:absolute;left:0;right:0;top:calc(100% + 4px);z-index:40;max-height:240px;overflow-y:auto;background:var(--card-bg,#161616);border:1px solid var(--border);border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,0.35);"></div>' +
+        '<div id="badgeSearchResults" role="listbox" style="display:none;position:absolute;left:0;right:0;top:calc(100% + 4px);z-index:40;max-height:240px;overflow-y:auto;background:var(--bg-side,#0f172a);border:1px solid var(--border);border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,0.35);"></div>' +
         '</div>';
 
         // Build all category sections into a sortable map, then render in strict alpha order
