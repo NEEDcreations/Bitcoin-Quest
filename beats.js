@@ -2365,6 +2365,23 @@ window.beatsRenderUpload = function() {
 };
 
 // ---- Livestream / DJ Tab ----
+// Booth song count is shown as a plain non-negative integer only.
+// Booth DJ name is always escaped; falls back to a local escape.
+function djSafeName(v) {
+    if (v == null) return '';
+    if (typeof v !== 'string' && typeof v !== 'number') return '';
+    var t = String(v);
+    if (typeof escapeHtml === 'function') return escapeHtml(t);
+    return t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+function djSafeCount(v) {
+    var n = NaN;
+    if (typeof v === 'number') n = v;
+    else if (typeof v === 'string' && /^\s*\d{1,7}\s*$/.test(v)) n = parseInt(v, 10);
+    if (!isFinite(n) || n < 0) return 0;
+    n = Math.floor(n);
+    return n > 1000000 ? 1000000 : n;
+}
 window.beatsRenderLivestream = function() {
     var listEl = document.getElementById('beatsTrackList');
     if (!listEl) return;
@@ -2396,9 +2413,9 @@ window.beatsRenderLivestream = function() {
                         '<div style="font-size:2rem;">🎧</div>' +
                         '<div style="flex:1;">' +
                             '<div style="font-size:0.75rem;color:#6366f1;font-weight:700;text-transform:uppercase;letter-spacing:1px;">NOW LIVE</div>' +
-                            '<div style="color:var(--heading);font-weight:700;font-size:1rem;">@' + (typeof escapeHtml === 'function' ? escapeHtml(data.djName) : data.djName) + '</div>' +
+                            '<div style="color:var(--heading);font-weight:700;font-size:1rem;">@' + djSafeName(data.djName) + '</div>' +
                             '<div style="color:var(--text-muted);font-size:0.85rem;">♫ ' + beatsSlot(data.trackTitle || '') + ' — ' + beatsSlot(data.trackArtist || '') + '</div>' +
-                            (data.songCount ? '<div style="color:var(--text-faint);font-size:0.7rem;margin-top:2px;">Song ' + data.songCount + (data.songCount >= 5 ? '/5' : '') + '</div>' : '') +
+                            (djSafeCount(data.songCount) ? '<div style="color:var(--text-faint);font-size:0.7rem;margin-top:2px;">Song ' + djSafeCount(data.songCount) + (djSafeCount(data.songCount) >= 5 ? '/5' : '') + '</div>' : '') +
                         '</div>' +
                         (amDJ ? '<button onclick="djStopBroadcast();beatsRenderLivestream()" style="padding:10px 16px;background:rgba(239,68,68,0.1);border:1px solid rgba(239,68,68,0.3);border-radius:10px;color:#ef4444;font-weight:700;cursor:pointer;font-family:inherit;font-size:0.85rem;">⏹ Stop DJ</button>' : '') +
                     '</div>' +
