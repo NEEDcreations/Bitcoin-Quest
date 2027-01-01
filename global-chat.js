@@ -4241,6 +4241,28 @@ function _djFillNowPlayingTags(bar, d) {
 }
 
 function showDJBar(d) {
+    // DJ booth display helpers. Booth fields are shared data, so every value is
+    // coerced or escaped before it is placed in markup.
+    function djSafeCount(v) {
+        var n = NaN;
+        if (typeof v === 'number') n = v;
+        else if (typeof v === 'string' && /^\s*\d{1,7}\s*$/.test(v)) n = parseInt(v, 10);
+        if (!isFinite(n) || n < 0) return 0;
+        n = Math.floor(n);
+        return n > 1000000 ? 1000000 : n;
+    }
+    function djSafeText(v) {
+        if (v == null) return '';
+        if (typeof v !== 'string' && typeof v !== 'number') return '';
+        return esc(String(v));
+    }
+    function djSafeCoverUrl(v) {
+        if (typeof v !== 'string') return '';
+        if (typeof _safeCover === 'function') return _safeCover(v);
+        var t = v.trim();
+        if (!/^https:\/\//i.test(t)) return '';
+        return esc(t).replace(/'/g, '&#39;');
+    }
     var container = document.getElementById('globalChatMessages');
     if (!container) return;
     var bar = document.getElementById('djNowPlaying');
@@ -4256,7 +4278,8 @@ function showDJBar(d) {
     var myUid = auth && auth.currentUser ? auth.currentUser.uid : null;
     var isDJ = d.djUid === myUid;
     var isNacho = d.djUid === 'nacho-dj' || d.isNachoDJ === true;
-    var songInfo = (!isNacho && d.songCount) ? ' · Song ' + d.songCount + (d.songCount >= DJ_MAX_SONGS_WITH_QUEUE ? '/5' : '') : '';
+    var songNum = djSafeCount(d.songCount);
+    var songInfo = (!isNacho && songNum) ? ' · Song ' + songNum + (songNum >= DJ_MAX_SONGS_WITH_QUEUE ? '/5' : '') : '';
 
     bar.setAttribute('data-audio-url', d.trackAudioUrl || '');
     bar.setAttribute('data-playback-time', d.playbackTime || '0');
@@ -4282,9 +4305,9 @@ function showDJBar(d) {
     var _djUidOk = gcUidOk(String(d.djUid || ''));
     var _artistUidOk = gcUidOk(String(d.artistUid || ''));
     var _trackIdOk = gcIdOk(String(d.trackId || ''));
-    var djLabel = isNacho ? '🦌 Nacho Radio — Always On!' : '🎧 <span' + (_djUidOk ? ' data-gc-action="profile" data-id="' + esc(String(d.djUid)) + '"' : '') + ' style="cursor:pointer;text-decoration:underline;">@' + esc(d.djName) + '</span> is DJing!' + songInfo;
+    var djLabel = isNacho ? '🦌 Nacho Radio — Always On!' : '🎧 <span' + (_djUidOk ? ' data-gc-action="profile" data-id="' + esc(String(d.djUid)) + '"' : '') + ' style="cursor:pointer;text-decoration:underline;">@' + djSafeText(d.djName) + '</span> is DJing!' + songInfo;
 
-    var artistHtml = _artistUidOk ? '<span data-gc-action="profile" data-id="' + esc(String(d.artistUid)) + '" style="cursor:pointer;text-decoration:underline;" title="View Artist Profile">' + esc(d.trackArtist) + '</span>' : esc(d.trackArtist);
+    var artistHtml = _artistUidOk ? '<span data-gc-action="profile" data-id="' + esc(String(d.artistUid)) + '" style="cursor:pointer;text-decoration:underline;" title="View Artist Profile">' + djSafeText(d.trackArtist) + '</span>' : djSafeText(d.trackArtist);
 
     gcBindActions(bar);
     bar.innerHTML =
@@ -4294,9 +4317,9 @@ function showDJBar(d) {
         '</div>' +
         // Row 2: Cover art + track info
         '<div style="display:flex;align-items:center;gap:10px;margin-bottom:8px;">' +
-            (d.trackCoverArt ? '<img src="' + (typeof _safeCover === 'function' ? _safeCover(d.trackCoverArt) : esc(d.trackCoverArt)) + '" style="width:40px;height:40px;border-radius:8px;object-fit:cover;flex-shrink:0;">' : '<div style="width:40px;height:40px;border-radius:8px;background:rgba(99,102,241,0.2);display:flex;align-items:center;justify-content:center;font-size:1.1rem;flex-shrink:0;">' + (isNacho ? '🦌' : '🎧') + '</div>') +
+            (d.trackCoverArt ? '<img src="' + djSafeCoverUrl(d.trackCoverArt) + '" style="width:40px;height:40px;border-radius:8px;object-fit:cover;flex-shrink:0;">' : '<div style="width:40px;height:40px;border-radius:8px;background:rgba(99,102,241,0.2);display:flex;align-items:center;justify-content:center;font-size:1.1rem;flex-shrink:0;">' + (isNacho ? '🦌' : '🎧') + '</div>') +
             '<div style="flex:1;min-width:0;">' +
-                '<div style="font-size:0.85rem;color:var(--heading,#fff);font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">♫ ' + esc(d.trackTitle) + '</div>' +
+                '<div style="font-size:0.85rem;color:var(--heading,#fff);font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">♫ ' + djSafeText(d.trackTitle) + '</div>' +
                 '<div style="font-size:0.72rem;color:var(--text-muted);">' + artistHtml + '</div>' +
                 '<div id="djNowPlayingTags" style="min-height:22px;"></div>' +
             '</div>' +

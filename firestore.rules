@@ -1211,6 +1211,10 @@ service cloud.firestore {
                     && request.resource.data.authorName is string
                     && request.resource.data.authorName.size() >= 1
                     && request.resource.data.authorName.size() <= 40
+                    // EMERGENCY 2027-01-01 (Red Team): upvotes carried a stored-XSS payload.
+                    && (!('upvotes' in request.resource.data) || (request.resource.data.upvotes is int && request.resource.data.upvotes == 0))
+                    && (!('voters' in request.resource.data) || (request.resource.data.voters is list && request.resource.data.voters.size() == 0))
+                    && (!('authorPoints' in request.resource.data) || request.resource.data.authorPoints is number)
                     && (!('parentAuthorName' in request.resource.data) || (request.resource.data.parentAuthorName is string && request.resource.data.parentAuthorName.size() <= 40))
                     && forumMirrorFieldsAbsent());
       allow update: if clientWritesOk() && (request.auth != null
@@ -2092,6 +2096,36 @@ service cloud.firestore {
     //   trackId, artistUid, songCount, startedAt, lastHeartbeat, lastTrackChange, trackUrl }
     // =============================================
     // Typing indicators doc: any signed-in user (including anonymous) can read/write
+    // Booth doc field checks. Only the fields the DJ client, the DJ sound
+    // effects and the radio writers use are allowed, each with its own type
+    // and size. Other docs in this collection keep their existing rules.
+    function djBoothFieldsOk() {
+      let d = request.resource.data;
+      return d.keys().hasOnly([
+               'djUid', 'djName', 'trackTitle', 'trackArtist', 'trackCoverArt', 'trackAudioUrl',
+               'trackId', 'artistUid', 'songCount', 'startedAt', 'active', 'playbackTime',
+               'playbackUpdatedAt', 'isNachoDJ', 'trackDuration', 'trackStartedAt', 'sfx', 'sfxAt'
+             ])
+        && (!('djUid' in d) || (d.djUid is string && d.djUid.size() <= 128))
+        && (!('djName' in d) || (d.djName is string && d.djName.size() <= 40))
+        && (!('trackTitle' in d) || (d.trackTitle is string && d.trackTitle.size() <= 300))
+        && (!('trackArtist' in d) || (d.trackArtist is string && d.trackArtist.size() <= 300))
+        && (!('trackCoverArt' in d) || (d.trackCoverArt is string && d.trackCoverArt.size() <= 2048))
+        && (!('trackAudioUrl' in d) || (d.trackAudioUrl is string && d.trackAudioUrl.size() <= 2048))
+        && (!('trackId' in d) || (d.trackId is string && d.trackId.size() <= 128))
+        && (!('artistUid' in d) || (d.artistUid is string && d.artistUid.size() <= 128))
+        && (!('sfx' in d) || (d.sfx is string && d.sfx.size() <= 40))
+        && (!('songCount' in d) || (d.songCount is int && d.songCount >= 0 && d.songCount <= 1000000))
+        && (!('active' in d) || d.active is bool)
+        && (!('isNachoDJ' in d) || (d.isNachoDJ is bool && (d.isNachoDJ == false || isAdmin())))
+        && (!('playbackTime' in d) || (d.playbackTime is number && d.playbackTime >= 0 && d.playbackTime <= 86400))
+        && (!('trackDuration' in d) || (d.trackDuration is number && d.trackDuration >= 0 && d.trackDuration <= 86400))
+        && (!('startedAt' in d) || d.startedAt is timestamp)
+        && (!('playbackUpdatedAt' in d) || d.playbackUpdatedAt is timestamp)
+        && (!('trackStartedAt' in d) || d.trackStartedAt is timestamp)
+        && (!('sfxAt' in d) || d.sfxAt is timestamp);
+    }
+
     match /global_chat_meta/typing {
       allow read: if true;
       // F-005: restrict to expected shape only — prevents arbitrary data/cost inflation
@@ -2125,43 +2159,10 @@ service cloud.firestore {
 
     match /global_chat_meta/{docId} {
       allow read: if true;
-
-      // Strict: creating the DJ doc requires you to be claiming it for yourself.
-      // djUid and djName MUST match the authenticated user.
-      allow create: if clientWritesOk() && (request.auth != null
-                    && !request.auth.token.firebase.sign_in_provider.matches('anonymous')
-                    && request.resource.data.djUid == request.auth.uid
-                    && request.resource.data.djName is string
-                    && request.resource.data.djName.size() >= 2
-                    && request.resource.data.djName.size() <= 40);
-
-      // Strict: updates fall into 3 allowed paths:
-      //   1) CURRENT DJ updates their own booth (heartbeat, track change, stop).
-      //      Must preserve djUid = their own uid.
-      //   2) NEW DJ claims an empty/inactive booth. Must set djUid to their own uid
-      //      AND djName to a non-empty string.
-      //   3) ADMIN override.
-      // This closes the hijack vector where anyone could overwrite djName while active=false.
-      allow update: if clientWritesOk() && (request.auth != null
-                    && !request.auth.token.firebase.sign_in_provider.matches('anonymous')
-                    && (
-                      // Path 1: current DJ updating their own booth
-                      (resource.data.get('djUid', '') == request.auth.uid
-                       && request.resource.data.get('djUid', '') == request.auth.uid)
-                      ||
-                      // Path 2: claiming an empty/inactive booth OR taking over from Nacho auto-DJ.
-                      // Must set djUid to self and provide a valid djName.
-                      ((resource.data.get('djUid', '') == ''
-                        || resource.data.get('djUid', '') == 'nacho-dj'
-                        || resource.data.get('active', false) == false)
-                       && request.resource.data.djUid == request.auth.uid
-                       && request.resource.data.djName is string
-                       && request.resource.data.djName.size() >= 2
-                       && request.resource.data.djName.size() <= 40)
-                      ||
-                      // Path 3: admin
-                      isAdmin()
-                    ));
+      // EMERGENCY 2027-01-01 (Red Team): stored-XSS via booth fields. Booth and radio docs are admin/server-only
+      // until the client escapes booth fields and the rule gets a field allowlist. Rollback: ruleset b9c4d530.
+      allow create, update: if clientWritesOk() && isAdmin()
+                    && (docId != 'live_dj' || djBoothFieldsOk());
 
       // DJ Queue subcollection
       match /dj_queue/{queueId} {
