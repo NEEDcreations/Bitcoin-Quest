@@ -2,7 +2,8 @@
 
 // Nacho Radio playlist.
 //
-// Eligible beats_tracks (audio, duration >= 60, not hidden, not podcast) are
+// Eligible beats_tracks (audio, duration >= 60 or radioAllowShort === true with
+// duration >= 15, not hidden, not podcast) are
 // shuffled once into nacho_radio/queue and played in that order. The tick
 // reads the queue doc and advances `pos`. It paginates the whole catalog only
 // when the queue is missing, corrupt, or exhausted, or when the track count
@@ -27,8 +28,12 @@ function isEligible(t) {
     if (!t) return false;
     if (t.hidden === true) return false;
     if (!t.audioUrl) return false;
-    if ((t.duration || 0) < 60) return false;
     if (t.genre === 'podcast') return false;
+    if ((t.duration || 0) < 60) {
+        // Opt-in for short tracks (15-59 s) the artist asked to have on the
+        // radio. Set only by an admin (Admin SDK); still requires >= 15 s.
+        return t.radioAllowShort === true && (t.duration || 0) >= 15;
+    }
     return true;
 }
 
