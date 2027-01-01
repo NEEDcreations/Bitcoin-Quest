@@ -89,13 +89,13 @@ const CASES = [
     ['ranking.js', 11485, 11485, '_rankingAttr', (id) => ({ uid: id, safeName: 'Name' }), 'data-bq-u1'],
     ['ranking.js', 11491, 11491, '_rankingAttr', (id) => ({ uid: id }), 'data-bq-u1'],
     ['ranking.js', 12831, 12831, '_rankingAttr', (id) => ({ uid: id }), 'data-bq-u1'],
-    ['beats.js', 2013, 2013, '_beatsIdAttr', (id) => ({ trackId: 'trk1', artistUid: id }), 'data-bq-t2'],
-    ['beats.js', 3466, 3466, '_beatsIdAttr', (id) => ({ uid: id, u: { lightningAddress: 'a@b' } }), 'data-bq-t1'],
-    ['beats.js', 3539, 3539, '_beatsIdAttr', (id) => ({ uid: id, origIdx: 0 }), 'data-bq-t1'],
-    ['beats.js', 3547, 3547, '_beatsIdAttr', (id) => ({ uid: id, t: { id: 'trk1' }, isOwner: true }), 'data-bq-t2'],
-    ['beats.js', 3561, 3561, '_beatsIdAttr', (id) => ({ uid: id, origIdx: 0 }), 'data-bq-t1'],
-    ['beats.js', 3569, 3569, '_beatsIdAttr', (id) => ({ uid: id, t: { id: 'trk1' }, isOwner: true }), 'data-bq-t2'],
-    ['beats.js', 4617, 4617, '_beatsIdAttr', (id) => ({ artist: { id: id } }), 'data-bq-t1'],
+    ['beats.js', 2210, 2210, '_beatsIdAttr', (id) => ({ trackId: 'trk1', artistUid: id }), 'data-bq-t2'],
+    ['beats.js', 3685, 3685, '_beatsIdAttr', (id) => ({ uid: id, u: { lightningAddress: 'a@b' } }), 'data-bq-t1'],
+    ['beats.js', 3773, 3773, '_beatsIdAttr', (id) => ({ uid: id, origIdx: 0 }), 'data-bq-t1'],
+    ['beats.js', 3781, 3781, '_beatsIdAttr', (id) => ({ uid: id, t: { id: 'trk1' }, isOwner: true }), 'data-bq-t2'],
+    ['beats.js', 3795, 3795, '_beatsIdAttr', (id) => ({ uid: id, origIdx: 0 }), 'data-bq-t1'],
+    ['beats.js', 3803, 3803, '_beatsIdAttr', (id) => ({ uid: id, t: { id: 'trk1' }, isOwner: true }), 'data-bq-t2'],
+    ['beats.js', 4851, 4851, '_beatsIdAttr', (id) => ({ artist: { id: id } }), 'data-bq-t1'],
 ];
 
 for (const [file, from, to, helper, mk, dataAttr] of CASES) {
@@ -113,7 +113,7 @@ for (const [file, from, to, helper, mk, dataAttr] of CASES) {
                     if (/^on/.test(name)) {
                         assert.ok(t.attrs[name].indexOf('marker') === -1, 'id text reached inline handler: ' + t.attrs[name]);
                     }
-                    assert.ok(!/^data-marker$/.test(name) && name !== 'onmouseover' || name === 'onmouseover' && file === 'beats.js' && from === 4617, 'injected attribute ' + name);
+                    assert.ok(!/^data-marker$/.test(name) && name !== 'onmouseover' || name === 'onmouseover' && file === 'beats.js' && from === 4851, 'injected attribute ' + name);
                 }
             }
             if (dataAttr) {

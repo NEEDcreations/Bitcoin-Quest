@@ -312,13 +312,23 @@ function _beatsCollectVisible(makeQuery, pageSize, want, maxPages, startCursor) 
     }
     return step();
 }
+// Artist pages show the artist's whole discography (up to ARTIST_TRACK_CAP),
+// not just the newest 50, so albums with many tracks are not cut off.
+var ARTIST_TRACK_CAP = 1000;
+function _beatsCreatedMs(t) {
+    var c = t && t.createdAt;
+    if (!c) return 0;
+    if (typeof c.toDate === 'function') return c.toDate().getTime();
+    var n = new Date(c).getTime();
+    return isFinite(n) ? n : 0;
+}
 function _beatsLoadArtistTracks(uid) {
     return _beatsCollectVisible(function() {
         return db.collection('beats_tracks').where('authorId', '==', uid).orderBy('createdAt', 'desc');
-    }, 50, 50, 4, null).then(function(res) {
+    }, 100, ARTIST_TRACK_CAP, 12, null).then(function(res) {
         return res.tracks || [];
     }).catch(function() {
-        return db.collection('beats_tracks').where('authorId', '==', uid).limit(50).get().then(function(snap) {
+        return db.collection('beats_tracks').where('authorId', '==', uid).limit(ARTIST_TRACK_CAP).get().then(function(snap) {
             var tracks = [];
             _beatsPushDocs(tracks, snap);
             return tracks;
@@ -1326,13 +1336,108 @@ window.beatsShowUpload = function() {
 window._beatsBulkType = 'single'; // 'single', 'ep', 'album'
 window._beatsBulkFiles = [];
 
+function _beatsIsAudioFile(f) {
+    if (!f) return false;
+    if (f.type && /^audio\//i.test(f.type)) return true;
+    return /\.(mp3|wav|flac|ogg|oga|aac|m4a|mp4)$/i.test(f.name || '');
+}
+function _beatsFmtDur(sec) {
+    sec = Math.round(sec || 0);
+    var m = Math.floor(sec / 60), r = sec % 60;
+    return m + ':' + (r < 10 ? '0' : '') + r;
+}
+function _beatsTitleFromName(name) {
+    return String(name || '').replace(/\.[^.]+$/, '').replace(/[-_]+/g, ' ').replace(/^\d+\s*[.\-]?\s*/, '').replace(/\s+/g, ' ').trim();
+}
+// Reads duration metadata for each chosen file (for display and the 15 s check).
+function _beatsReadDurations(files) {
+    window._beatsBulkDurations = window._beatsBulkDurations || new Map();
+    var map = window._beatsBulkDurations;
+    files.forEach(function(file) {
+        if (map.has(file)) return;
+        map.set(file, undefined);
+        var url = URL.createObjectURL(file);
+        var audio = new Audio();
+        var settled = false;
+        function settle(d) {
+            if (settled) return;
+            settled = true;
+            try { URL.revokeObjectURL(url); } catch (e) {}
+            map.set(file, (d && isFinite(d) && d > 0) ? d : null);
+            _beatsRenderBulkDurations();
+        }
+        audio.preload = 'metadata';
+        audio.onloadedmetadata = function() { settle(audio.duration); };
+        audio.onerror = function() { settle(null); };
+        setTimeout(function() { settle(audio.duration || null); }, 8000);
+        audio.src = url;
+    });
+}
+function _beatsRenderBulkDurations() {
+    var files = window._beatsBulkFiles || [];
+    var map = window._beatsBulkDurations || new Map();
+    files.forEach(function(f, i) {
+        var el = document.getElementById('beatsBulkDur' + i);
+        if (!el) return;
+        var d = map.get(f);
+        var row = el.parentNode;
+        if (d === undefined) { el.textContent = '…'; return; }
+        if (d === null) { el.textContent = '?'; el.style.color = '#eab308'; el.title = 'Could not read the length'; return; }
+        el.textContent = _beatsFmtDur(d);
+        if (d < 15) {
+            el.style.color = '#ef4444';
+            el.title = 'Under 15 seconds — this song cannot be uploaded';
+            if (row && row.style) row.style.borderColor = '#ef4444';
+        } else {
+            el.style.color = 'var(--text-faint)';
+        }
+        if (f.size > 50 * 1024 * 1024 && row && row.style) row.style.borderColor = '#ef4444';
+    });
+}
+window.beatsDropHover = function(ev, on) {
+    if (ev) { ev.preventDefault(); ev.stopPropagation(); }
+    var z = document.getElementById('beatsDropZone');
+    if (!z) return;
+    z.style.borderColor = on ? 'var(--accent)' : 'var(--border)';
+    z.style.background = on ? 'rgba(247,147,26,0.10)' : 'rgba(247,147,26,0.03)';
+};
+window.beatsDropFiles = function(ev) {
+    window.beatsDropHover(ev, false);
+    var dropped = ev && ev.dataTransfer && ev.dataTransfer.files ? Array.from(ev.dataTransfer.files) : [];
+    if (!dropped.length) return;
+    beatsBulkFileChange({ files: dropped, append: true });
+};
 window.beatsBulkFileChange = function(input) {
-    var files = Array.from(input.files || []);
+    var picked = Array.from(input.files || []);
+    var rejected = [];
+    picked = picked.filter(function(f) { if (_beatsIsAudioFile(f)) return true; rejected.push(f.name); return false; });
+    if (rejected.length) showToast('Skipped ' + rejected.length + ' file' + (rejected.length > 1 ? 's' : '') + ' that ' + (rejected.length > 1 ? 'are' : 'is') + ' not audio: ' + rejected.slice(0, 3).join(', '), 5000);
+    var files;
+    if (input.append && window._beatsBulkFiles && window._beatsBulkFiles.length) {
+        files = window._beatsBulkFiles.slice();
+        picked.forEach(function(f) {
+            var dup = files.some(function(g) { return g.name === f.name && g.size === f.size && g.lastModified === f.lastModified; });
+            if (!dup) files.push(f);
+        });
+    } else if (input.append) {
+        files = picked;
+    } else {
+        // Browsing again adds to the list instead of replacing it
+        files = (window._beatsBulkFiles && window._beatsBulkFiles.length && input.files && input.id === 'beatsUpFile') ? window._beatsBulkFiles.slice() : [];
+        picked.forEach(function(f) {
+            var dup = files.some(function(g) { return g.name === f.name && g.size === f.size && g.lastModified === f.lastModified; });
+            if (!dup) files.push(f);
+        });
+    }
+    if (input.id === 'beatsUpFile') { try { input.value = ''; } catch (e) {} }
     if (files.length > 20) {
         showToast('Maximum 20 files at once');
         files = files.slice(0, 20);
     }
     window._beatsBulkFiles = files;
+    _beatsReadDurations(files);
+    var tooBig = files.filter(function(f) { return f.size > 50 * 1024 * 1024; });
+    if (tooBig.length) showToast('Over 50 MB (remove or use a smaller file): ' + tooBig.map(function(f) { return f.name; }).slice(0, 3).join(', '), 6000);
 
     var countEl = document.getElementById('beatsBulkCount');
     var groupEl = document.getElementById('beatsBulkGroup');
@@ -1351,10 +1456,11 @@ window.beatsBulkFileChange = function(input) {
     if (countEl) countEl.textContent = files.length + ' file' + (files.length > 1 ? 's' : '') + ' selected (' + files.reduce(function(s, f) { return s + f.size; }, 0).toLocaleString() + ' bytes total)';
     if (btn) btn.textContent = files.length === 1 ? 'Upload Track' : 'Upload ' + files.length + ' Tracks';
 
-    // Show grouping options for 2+ files
-    if (files.length > 1) {
+    // Album options for any selection (a single can be added to an album too)
+    if (files.length > 0) {
         if (groupEl) groupEl.style.display = 'block';
-        beatsBulkSetType('single'); // default
+        beatsBulkSetType(window._beatsBulkType || 'single');
+        _beatsLoadMyAlbumsForUpload();
     } else {
         if (groupEl) groupEl.style.display = 'none';
         window._beatsBulkType = 'single';
@@ -1364,22 +1470,65 @@ window.beatsBulkFileChange = function(input) {
     if (trackListEl) trackListEl.style.display = files.length > 0 ? 'block' : 'none';
     if (tracksEl) {
         var html = '';
+        var prevTitles = window._beatsBulkTitleByFile || new Map();
+        var nextTitles = new Map();
         for (var i = 0; i < files.length; i++) {
-            var name = files[i].name.replace(/\.[^.]+$/, '').replace(/[-_]/g, ' ').replace(/^\d+\s*/, '');
+            var name = prevTitles.has(files[i]) ? prevTitles.get(files[i]) : _beatsTitleFromName(files[i].name);
+            nextTitles.set(files[i], name);
             html += '<div style="display:flex;align-items:center;gap:8px;margin-bottom:6px;background:var(--card-bg);border:1px solid var(--border);border-radius:10px;padding:8px 10px;" draggable="true" data-idx="' + i + '" ondragstart="event.dataTransfer.setData(\'text/plain\',\'' + i + '\')" ondragover="event.preventDefault();this.style.borderColor=\'var(--accent)\'" ondragleave="this.style.borderColor=\'var(--border)\'" ondrop="beatsBulkReorder(event,\'' + i + '\')">' +
                 '<span style="color:var(--text-faint);font-size:0.75rem;font-weight:700;width:24px;text-align:center;flex-shrink:0;">' + (i + 1) + '</span>' +
-                '<input type="text" value="' + (typeof escapeHtml === 'function' ? escapeHtml(name) : name).replace(/"/g, '&quot;') + '" maxlength="100" class="beats-bulk-title" data-idx="' + i + '" style="flex:1;padding:6px 10px;background:transparent;border:1px solid transparent;border-radius:8px;color:var(--text);font-size:0.82rem;font-family:inherit;" onfocus="this.style.borderColor=\'var(--accent)\'" onblur="this.style.borderColor=\'transparent\'">' +
-                '<span style="color:var(--text-faint);font-size:0.6rem;">' + (files[i].size / (1024 * 1024)).toFixed(1) + 'MB</span>' +
+                '<input type="text" value="' + (typeof escapeHtml === 'function' ? escapeHtml(name) : name).replace(/"/g, '&quot;') + '" maxlength="100" class="beats-bulk-title" data-idx="' + i + '" aria-label="Track title" style="flex:1;min-width:0;padding:6px 10px;background:transparent;border:1px solid transparent;border-radius:8px;color:var(--text);font-size:0.82rem;font-family:inherit;" oninput="beatsBulkTitleEdit(' + i + ', this.value)" onfocus="this.style.borderColor=\'var(--accent)\'" onblur="this.style.borderColor=\'transparent\'">' +
+                '<span id="beatsBulkDur' + i + '" style="color:var(--text-faint);font-size:0.62rem;flex-shrink:0;min-width:30px;text-align:right;">…</span>' +
+                '<span style="color:var(--text-faint);font-size:0.6rem;flex-shrink:0;">' + (files[i].size / (1024 * 1024)).toFixed(1) + 'MB</span>' +
                 '<button onclick="beatsBulkRemove(' + i + ')" style="background:none;border:none;color:var(--text-faint);font-size:0.9rem;cursor:pointer;padding:2px 6px;">✕</button>' +
             '</div>';
         }
         tracksEl.innerHTML = html;
+        window._beatsBulkTitleByFile = nextTitles;
+        _beatsRenderBulkDurations();
     }
 };
 
+window.beatsBulkTitleEdit = function(i, value) {
+    var f = (window._beatsBulkFiles || [])[i];
+    if (f && window._beatsBulkTitleByFile) window._beatsBulkTitleByFile.set(f, value);
+};
+
+// Artist's existing albums, for "Existing album"
+function _beatsLoadMyAlbumsForUpload() {
+    var btn = document.getElementById('beatsBulkTypeExisting');
+    var sel = document.getElementById('beatsBulkExistingAlbum');
+    if (!btn || !sel || typeof db === 'undefined' || !auth || !auth.currentUser) return;
+    var uid = auth.currentUser.uid;
+    db.collection('beats_tracks').where('authorId', '==', uid).limit(1000).get().then(function(snap) {
+        var albums = {};
+        snap.forEach(function(doc) {
+            var t = _beatsTrackFromDoc(doc);
+            if (!t || !t.albumId) return;
+            if (!albums[t.albumId]) albums[t.albumId] = { id: t.albumId, title: t.albumTitle || 'Untitled Album', type: t.albumType || 'album', year: t.albumYear || '', count: 0, maxNum: 0, coverUrl: '' };
+            var a = albums[t.albumId];
+            a.count++;
+            a.maxNum = Math.max(a.maxNum, Number(t.trackNumber) || 0, a.count);
+            if (!a.coverUrl && t.coverUrl && /^https:\/\//i.test(t.coverUrl)) a.coverUrl = t.coverUrl;
+        });
+        window._beatsMyAlbums = albums;
+        var ids = Object.keys(albums);
+        if (!ids.length) { btn.style.display = 'none'; return; }
+        btn.style.display = '';
+        var prev = sel.value;
+        ids.sort(function(x, y) { return String(albums[x].title).localeCompare(String(albums[y].title)); });
+        sel.innerHTML = ids.map(function(id) {
+            var a = albums[id];
+            var label = a.title + ' (' + a.count + ' track' + (a.count === 1 ? '' : 's') + ')';
+            return '<option value="' + _beatsIdAttr(id) + '">' + (typeof escapeHtml === 'function' ? escapeHtml(label) : label) + '</option>';
+        }).join('');
+        if (prev && albums[prev]) sel.value = prev;
+    }).catch(function() { btn.style.display = 'none'; });
+}
+
 window.beatsBulkSetType = function(type) {
     window._beatsBulkType = type;
-    var types = ['single', 'ep', 'album'];
+    var types = ['single', 'ep', 'album', 'existing'];
     types.forEach(function(t) {
         var btn = document.getElementById('beatsBulkType' + t.charAt(0).toUpperCase() + t.slice(1));
         if (btn) {
@@ -1396,6 +1545,8 @@ window.beatsBulkSetType = function(type) {
     });
     var albumFields = document.getElementById('beatsBulkAlbumFields');
     if (albumFields) albumFields.style.display = (type === 'ep' || type === 'album') ? 'block' : 'none';
+    var exFields = document.getElementById('beatsBulkExistingFields');
+    if (exFields) exFields.style.display = (type === 'existing') ? 'block' : 'none';
 };
 
 window.beatsBulkRemove = function(idx) {
@@ -1455,17 +1606,26 @@ window.beatsDoUpload = function() {
     var coverFile = coverInput && coverInput.files && coverInput.files[0] ? coverInput.files[0] : null;
     if (coverFile) {
         if (coverFile.size > 2 * 1024 * 1024) { showToast('Cover art too large. Max 2MB.'); return; }
-        if (!coverFile.type.match(/image\/(jpeg|jpg|png|webp|gif)/)) { showToast('Cover art must be JPG, PNG, WebP, or GIF.'); return; }
+        if (!coverFile.type.match(/image\/(jpeg|jpg|png|webp|gif)/) || /\.svgz?$/i.test(coverFile.name || '')) { showToast('Cover art must be JPG, PNG, WebP, or GIF.'); return; }
     }
 
     // Album/EP metadata
     var bulkType = window._beatsBulkType || 'single';
     var albumTitle = '';
     var albumYear = '';
-    if ((bulkType === 'ep' || bulkType === 'album') && files.length > 1) {
+    window._beatsBulkExistingAlbum = null;
+    if (bulkType === 'ep' || bulkType === 'album') {
         albumTitle = (document.getElementById('beatsBulkAlbumTitle').value || '').trim();
         albumYear = (document.getElementById('beatsBulkAlbumYear').value || '').trim();
         if (!albumTitle) { showToast('Please enter an ' + bulkType.toUpperCase() + ' title'); return; }
+    } else if (bulkType === 'existing') {
+        var exSel = document.getElementById('beatsBulkExistingAlbum');
+        var exId = exSel ? exSel.value : '';
+        var exAlbum = exId && window._beatsMyAlbums ? window._beatsMyAlbums[exId] : null;
+        if (!exAlbum) { showToast('Please choose which album to add these songs to'); return; }
+        window._beatsBulkExistingAlbum = exAlbum;
+        albumTitle = exAlbum.title;
+        albumYear = exAlbum.year ? String(exAlbum.year) : '';
     }
 
     var btn = document.getElementById('beatsUpBtn');
@@ -1486,8 +1646,9 @@ window.beatsDoUpload = function() {
         return;
     }
 
-    // Generate album ID for grouped uploads
+    // Generate album ID for grouped uploads (or reuse the chosen existing album)
     var albumId = (bulkType === 'ep' || bulkType === 'album') ? 'album_' + Date.now() + '_' + Math.random().toString(36).substring(2, 8) : '';
+    if (bulkType === 'existing' && window._beatsBulkExistingAlbum) albumId = window._beatsBulkExistingAlbum.id;
 
     // DURATION CHECK — reject any clip shorter than 15 seconds BEFORE touching Storage/Firestore.
     // Runs client-side via HTMLAudioElement metadata; Firestore rules enforce the same
@@ -1557,8 +1718,30 @@ function _checkAllDurations(files, callback) {
     });
 }
 
+function _beatsRenderFileProgress(files, titles) {
+    var box = document.getElementById('beatsUpFileProgress');
+    if (!box) return;
+    var html = '';
+    for (var i = 0; i < files.length; i++) {
+        html += '<div style="display:flex;align-items:center;gap:8px;margin-bottom:4px;">' +
+            '<span style="flex:1;min-width:0;font-size:0.7rem;color:var(--text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + (i + 1) + '. ' + (typeof escapeHtml === 'function' ? escapeHtml(titles[i] || files[i].name) : '') + '</span>' +
+            '<span style="width:90px;height:5px;background:var(--border);border-radius:4px;overflow:hidden;flex-shrink:0;"><span id="beatsFileBar' + i + '" style="display:block;height:100%;width:0%;background:var(--accent);transition:width 0.2s;"></span></span>' +
+            '<span id="beatsFileState' + i + '" style="width:52px;text-align:right;font-size:0.66rem;color:var(--text-faint);flex-shrink:0;">Waiting</span>' +
+        '</div>';
+    }
+    box.innerHTML = html;
+}
+function _beatsSetFileProgress(i, pct, state, color) {
+    var bar = document.getElementById('beatsFileBar' + i);
+    var st = document.getElementById('beatsFileState' + i);
+    if (bar && pct !== null) bar.style.width = Math.max(0, Math.min(100, pct)) + '%';
+    if (st && state) { st.textContent = state; st.style.color = color || 'var(--text-faint)'; }
+    if (bar && color === '#ef4444') bar.style.background = '#ef4444';
+}
+
 function _uploadCoverThenTracks(storage, files, titles, artist, genre, coverFile, bulkType, albumTitle, albumYear, albumId, btn) {
     var coverUrl = '';
+    _beatsRenderFileProgress(files, titles);
 
     function startTrackUploads() {
         _uploadTracksSequential(storage, files, titles, artist, genre, coverUrl, bulkType, albumTitle, albumYear, albumId, btn, 0, files.length);
@@ -1576,6 +1759,9 @@ function _uploadCoverThenTracks(storage, files, titles, artist, genre, coverFile
         }).catch(function() {
             startTrackUploads(); // continue without cover
         });
+    } else if (bulkType === 'existing' && window._beatsBulkExistingAlbum && window._beatsBulkExistingAlbum.coverUrl) {
+        coverUrl = window._beatsBulkExistingAlbum.coverUrl;
+        startTrackUploads();
     } else {
         startTrackUploads();
     }
@@ -1606,6 +1792,7 @@ function _uploadTracksSequential(storage, files, titles, artist, genre, coverUrl
     var pctSlice = Math.round(100 / total);
     document.getElementById('beatsUpBar').style.width = pctBase + '%';
     document.getElementById('beatsUpStatus').textContent = 'Uploading track ' + (idx + 1) + '/' + total + ': ' + title;
+    _beatsSetFileProgress(idx, 0, '0%');
 
     var uid = auth.currentUser.uid;
     var timestamp = Date.now() + idx;
@@ -1617,16 +1804,21 @@ function _uploadTracksSequential(storage, files, titles, artist, genre, coverUrl
             function(snapshot) {
                 var filePct = Math.round((snapshot.bytesTransferred / snapshot.totalBytes) * pctSlice);
                 document.getElementById('beatsUpBar').style.width = (pctBase + filePct) + '%';
+                var own = snapshot.totalBytes ? Math.round((snapshot.bytesTransferred / snapshot.totalBytes) * 100) : 0;
+                _beatsSetFileProgress(idx, own, own + '%');
             },
             function(err) {
                 document.getElementById('beatsUpStatus').textContent = '❌ Failed: ' + title + ' — ' + (err.message || 'error');
+                _beatsSetFileProgress(idx, 100, 'Failed', '#ef4444');
                 // Continue with next track
                 setTimeout(function() { _uploadTracksSequential(storage, files, titles, artist, genre, coverUrl, bulkType, albumTitle, albumYear, albumId, btn, idx + 1, total, ids); }, 500);
             },
             function() {
+                _beatsSetFileProgress(idx, 100, 'Saving…');
                 uploadTask.snapshot.ref.getDownloadURL().then(function(audioUrl) {
                     _saveBulkTrackDoc(title, artist, genre, audioUrl, coverUrl, bulkType, albumTitle, albumYear, albumId, idx, total, function(ref) {
-                        if (ref && ref.id) ids.push(ref.id);
+                        if (ref && ref.id) { ids.push(ref.id); _beatsSetFileProgress(idx, 100, 'Done ✓', '#22c55e'); }
+                        else _beatsSetFileProgress(idx, 100, 'Failed', '#ef4444');
                         _uploadTracksSequential(storage, files, titles, artist, genre, coverUrl, bulkType, albumTitle, albumYear, albumId, btn, idx + 1, total, ids);
                     });
                 });
@@ -1636,6 +1828,7 @@ function _uploadTracksSequential(storage, files, titles, artist, genre, coverUrl
         // Firestore-only fallback for small files
         if (file.size > 700 * 1024) {
             document.getElementById('beatsUpStatus').textContent = '⚠️ Skipping ' + title + ' (too large for current storage)';
+            _beatsSetFileProgress(idx, 100, 'Skipped', '#ef4444');
             setTimeout(function() { _uploadTracksSequential(storage, files, titles, artist, genre, coverUrl, bulkType, albumTitle, albumYear, albumId, btn, idx + 1, total, ids); }, 500);
             return;
         }
@@ -1654,7 +1847,10 @@ function _uploadTracksSequential(storage, files, titles, artist, genre, coverUrl
                 copyrightConfirmed: true,
                 createdAt: firebase.firestore.FieldValue.serverTimestamp()
             };
-            if (albumId) { trackData.albumId = albumId; trackData.albumTitle = albumTitle; trackData.albumType = bulkType; trackData.trackNumber = idx + 1; if (albumYear) trackData.albumYear = parseInt(albumYear); }
+            if (albumId) {
+                var exF = (bulkType === 'existing' && window._beatsBulkExistingAlbum && window._beatsBulkExistingAlbum.id === albumId) ? window._beatsBulkExistingAlbum : null;
+                trackData.albumId = albumId; trackData.albumTitle = albumTitle; trackData.albumType = exF ? (exF.type || 'album') : bulkType; trackData.trackNumber = (exF ? (exF.maxNum || exF.count || 0) : 0) + idx + 1; if (albumYear) trackData.albumYear = parseInt(albumYear);
+            }
             db.collection('beats_tracks').add(_beatsApplyUploadTags(trackData)).then(function(ref) {
                 if (ref && ref.id) ids.push(ref.id);
                 _uploadTracksSequential(storage, files, titles, artist, genre, coverUrl, bulkType, albumTitle, albumYear, albumId, btn, idx + 1, total, ids);
@@ -1689,11 +1885,12 @@ function _saveBulkTrackDoc(title, artist, genre, audioUrl, coverUrl, bulkType, a
         };
         if (coverUrl) trackData.coverUrl = coverUrl;
         if (albumId) {
+            var ex = (bulkType === 'existing' && window._beatsBulkExistingAlbum && window._beatsBulkExistingAlbum.id === albumId) ? window._beatsBulkExistingAlbum : null;
             trackData.albumId = albumId;
             trackData.albumTitle = albumTitle;
-            trackData.albumType = bulkType;
-            trackData.trackNumber = trackIdx + 1;
-            trackData.albumTotalTracks = totalTracks;
+            trackData.albumType = ex ? (ex.type || 'album') : bulkType;
+            trackData.trackNumber = (ex ? (ex.maxNum || ex.count || 0) : 0) + trackIdx + 1;
+            trackData.albumTotalTracks = (ex ? (ex.count || 0) : 0) + totalTracks;
             if (albumYear) trackData.albumYear = parseInt(albumYear);
         }
         db.collection('beats_tracks').add(_beatsApplyUploadTags(trackData)).then(function(ref) { callback(ref); }).catch(function() { callback(null); });
@@ -2225,24 +2422,41 @@ window.beatsRenderUpload = function() {
             '<div style="margin-bottom:20px;">' +
                 '<div style="font-size:3.5rem;margin-bottom:16px;animation:beatsPulse 2s infinite;filter:drop-shadow(0 0 12px var(--accent));">🎸</div>' +
                 '<div style="color:var(--heading);font-weight:800;font-size:1.5rem;margin-bottom:8px;">Upload Music</div>' +
-                '<div style="color:var(--text-faint);font-size:0.9rem;margin-bottom:24px;">Upload a single track or an entire album/EP (up to 20 songs at once).</div>' +
+                '<div style="color:var(--text-faint);font-size:0.9rem;margin-bottom:24px;">Drag in one song or up to 20 at once. Titles fill in from your file names.</div>' +
             '</div>' +
 
             // Upload form
             '<div style="background:var(--card-bg);border:1px solid var(--border);border-radius:20px;padding:28px;max-width:520px;margin:0 auto;">' +
 
                 // Audio files — multiple
-                '<label style="display:block;font-size:0.75rem;color:var(--text-faint);margin-bottom:4px;">Audio Files * (up to 20 — MP3, WAV, FLAC, OGG, AAC — max 50MB each)</label>' +
-                '<input type="file" id="beatsUpFile" multiple accept="audio/mpeg,audio/mp3,audio/wav,audio/x-wav,audio/flac,audio/ogg,audio/aac,audio/mp4,audio/x-m4a" style="width:100%;padding:10px;background:var(--card-bg);border:1px solid var(--border);border-radius:10px;color:var(--text);font-size:0.85rem;margin-bottom:8px;box-sizing:border-box;" onchange="beatsBulkFileChange(this)">' +
+                '<div id="beatsDropZone" role="button" tabindex="0" aria-label="Add audio files" onclick="document.getElementById(\'beatsUpFile\').click()" onkeydown="if(event.key===\'Enter\'||event.key===\' \'){event.preventDefault();document.getElementById(\'beatsUpFile\').click();}" ondragenter="beatsDropHover(event,true)" ondragover="beatsDropHover(event,true)" ondragleave="beatsDropHover(event,false)" ondrop="beatsDropFiles(event)" style="border:2px dashed var(--border);border-radius:14px;padding:22px 14px;text-align:center;cursor:pointer;margin-bottom:8px;transition:0.15s;background:rgba(247,147,26,0.03);">' +
+                    '<div style="font-size:2rem;margin-bottom:6px;">⬆️</div>' +
+                    '<div style="color:var(--heading);font-weight:700;font-size:0.95rem;">Drag &amp; drop your songs here</div>' +
+                    '<div style="color:var(--text-faint);font-size:0.78rem;margin-top:4px;">or <span style="color:var(--accent);font-weight:700;text-decoration:underline;">browse files</span> · add more any time</div>' +
+                    '<input type="file" id="beatsUpFile" multiple accept="audio/mpeg,audio/mp3,audio/wav,audio/x-wav,audio/flac,audio/ogg,audio/aac,audio/mp4,audio/x-m4a,audio/*" style="display:none;" onclick="event.stopPropagation()" onchange="beatsBulkFileChange(this)">' +
+                '</div>' +
+                '<div id="beatsUploadLimits" style="display:flex;flex-wrap:wrap;gap:6px;justify-content:center;margin-bottom:12px;">' +
+                    '<span style="font-size:0.66rem;color:var(--text-muted);border:1px solid var(--border);border-radius:999px;padding:3px 9px;">🎵 MP3, WAV, FLAC, OGG, AAC, M4A</span>' +
+                    '<span style="font-size:0.66rem;color:var(--text-muted);border:1px solid var(--border);border-radius:999px;padding:3px 9px;">📦 Max 50 MB per song</span>' +
+                    '<span style="font-size:0.66rem;color:var(--text-muted);border:1px solid var(--border);border-radius:999px;padding:3px 9px;">🖼️ Cover max 2 MB</span>' +
+                    '<span style="font-size:0.66rem;color:var(--text-muted);border:1px solid var(--border);border-radius:999px;padding:3px 9px;">⏱️ At least 15 seconds</span>' +
+                    '<span style="font-size:0.66rem;color:var(--text-muted);border:1px solid var(--border);border-radius:999px;padding:3px 9px;">📚 Up to 20 at once</span>' +
+                '</div>' +
                 '<div id="beatsBulkCount" style="font-size:0.7rem;color:var(--text-faint);margin-bottom:12px;"></div>' +
 
                 // Album/EP grouping (appears when 2+ files selected)
                 '<div id="beatsBulkGroup" style="display:none;background:linear-gradient(135deg,rgba(99,102,241,0.06),rgba(247,147,26,0.04));border:1px solid rgba(99,102,241,0.2);border-radius:14px;padding:16px;margin-bottom:16px;">' +
-                    '<div style="color:var(--heading);font-weight:700;font-size:0.85rem;margin-bottom:10px;">📀 Group these tracks</div>' +
+                    '<div style="color:var(--heading);font-weight:700;font-size:0.85rem;margin-bottom:10px;">📀 Add to an album? <span style="font-weight:500;color:var(--text-faint);font-size:0.72rem;">(optional)</span></div>' +
                     '<div style="display:flex;gap:6px;margin-bottom:12px;flex-wrap:wrap;">' +
                         '<button onclick="beatsBulkSetType(\'single\')" id="beatsBulkTypeSingle" class="beats-bulk-type-btn" style="padding:8px 16px;border-radius:10px;font-size:0.8rem;font-weight:700;cursor:pointer;font-family:inherit;border:1px solid var(--border);background:var(--card-bg);color:var(--text-muted);">🎵 Singles</button>' +
                         '<button onclick="beatsBulkSetType(\'ep\')" id="beatsBulkTypeEp" class="beats-bulk-type-btn" style="padding:8px 16px;border-radius:10px;font-size:0.8rem;font-weight:700;cursor:pointer;font-family:inherit;border:1px solid var(--border);background:var(--card-bg);color:var(--text-muted);">💿 EP</button>' +
                         '<button onclick="beatsBulkSetType(\'album\')" id="beatsBulkTypeAlbum" class="beats-bulk-type-btn" style="padding:8px 16px;border-radius:10px;font-size:0.8rem;font-weight:700;cursor:pointer;font-family:inherit;border:1px solid var(--border);background:var(--card-bg);color:var(--text-muted);">📀 Album</button>' +
+                        '<button onclick="beatsBulkSetType(\'existing\')" id="beatsBulkTypeExisting" class="beats-bulk-type-btn" style="display:none;padding:8px 16px;border-radius:10px;font-size:0.8rem;font-weight:700;cursor:pointer;font-family:inherit;border:1px solid var(--border);background:var(--card-bg);color:var(--text-muted);">➕ Existing album</button>' +
+                    '</div>' +
+                    '<div id="beatsBulkExistingFields" style="display:none;">' +
+                        '<label style="display:block;font-size:0.72rem;color:var(--text-faint);margin-bottom:4px;">Choose one of your albums</label>' +
+                        '<select id="beatsBulkExistingAlbum" style="width:100%;padding:10px 14px;background:var(--card-bg);border:1px solid var(--border);border-radius:10px;color:var(--text);font-size:0.9rem;font-family:inherit;margin-bottom:10px;box-sizing:border-box;"></select>' +
+                        '<div style="font-size:0.66rem;color:var(--text-faint);margin-bottom:6px;">New songs are added after the last track. Drag the list below to set their order.</div>' +
                     '</div>' +
                     '<div id="beatsBulkAlbumFields" style="display:none;">' +
                         '<label style="display:block;font-size:0.72rem;color:var(--text-faint);margin-bottom:4px;">Album / EP Title *</label>' +
@@ -2256,7 +2470,7 @@ window.beatsRenderUpload = function() {
                 '<div id="beatsBulkTrackList" style="display:none;margin-bottom:16px;">' +
                     '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">' +
                         '<label style="font-size:0.75rem;color:var(--text-faint);">Track Titles</label>' +
-                        '<span style="font-size:0.65rem;color:var(--text-faint);">Drag to reorder</span>' +
+                        '<span style="font-size:0.65rem;color:var(--text-faint);">Drag rows to set track order</span>' +
                     '</div>' +
                     '<div id="beatsBulkTracks"></div>' +
                 '</div>' +
@@ -2292,6 +2506,7 @@ window.beatsRenderUpload = function() {
                 '<div id="beatsUpProgress" style="display:none;margin-bottom:12px;">' +
                     '<div style="background:var(--border);border-radius:8px;height:6px;overflow:hidden;"><div id="beatsUpBar" style="height:100%;background:var(--accent);width:0%;transition:width 0.3s;"></div></div>' +
                     '<div id="beatsUpStatus" style="font-size:0.75rem;color:var(--text-faint);margin-top:4px;">Processing...</div>' +
+                    '<div id="beatsUpFileProgress" style="margin-top:8px;"></div>' +
                 '</div>' +
 
                 // Copyright
@@ -2350,6 +2565,10 @@ window.beatsRenderUpload = function() {
     if (genre) genre.value = 'bitcoin';
     if (file) file.value = '';
     if (copyright) copyright.checked = false;
+    window._beatsBulkFiles = [];
+    window._beatsBulkType = 'single';
+    window._beatsBulkTitleByFile = new Map();
+    window._beatsBulkExistingAlbum = null;
 
     var btn = document.getElementById('beatsUpBtn');
     if (btn) {
@@ -3469,10 +3688,15 @@ window.beatsShowArtistPage = function(uid) {
             // Discography — grouped by album, then singles
             '';
 
-        // Group tracks: albums/EPs vs singles
+        // Group tracks: albums/EPs vs singles.
+        // Auto-organize: tracks that share an albumTitle but have no albumId
+        // (older or imported uploads) are grouped under that title too.
         var albums = {}; // albumId -> { title, type, year, cover, tracks[] }
         var singles = [];
         tracks.forEach(function(t) {
+            if (!t.albumId && typeof t.albumTitle === 'string' && t.albumTitle.trim() && t.albumTitle.trim().toLowerCase() !== 'singles') {
+                t = Object.assign({}, t, { albumId: 'title_' + t.albumTitle.trim().toLowerCase().replace(/[^a-z0-9]+/g, '_'), _beatsAutoGrouped: true });
+            }
             if (t.albumId) {
                 if (!albums[t.albumId]) {
                     albums[t.albumId] = {
@@ -3480,11 +3704,14 @@ window.beatsShowArtistPage = function(uid) {
                         type: t.albumType || 'album',
                         year: t.albumYear || '',
                         cover: t.coverUrl || t.coverArt || '',
+                        coverTrackNumber: (t.coverUrl || t.coverArt) ? (Number(t.trackNumber) || 0) : null,
                         tracks: [],
                         createdAt: t.createdAt
                     };
                 }
                 albums[t.albumId].tracks.push(t);
+                var _c = t.coverUrl || t.coverArt || '';
+                if (_c && !albums[t.albumId].cover) { albums[t.albumId].cover = _c; albums[t.albumId].coverTrackNumber = Number(t.trackNumber) || 0; }
             } else {
                 singles.push(t);
             }
@@ -3492,7 +3719,14 @@ window.beatsShowArtistPage = function(uid) {
 
         // Sort album tracks by trackNumber ascending (Track 1 first)
         Object.keys(albums).forEach(function(aid) {
-            albums[aid].tracks.sort(function(a, b) { return (a.trackNumber || 0) - (b.trackNumber || 0); });
+            albums[aid].tracks.sort(function(a, b) {
+                var an = Number(a.trackNumber) || 0, bn = Number(b.trackNumber) || 0;
+                if (an && bn && an !== bn) return an - bn;
+                if (an && !bn) return -1;
+                if (!an && bn) return 1;
+                // No track numbers: keep upload order (oldest first)
+                return _beatsCreatedMs(a) - _beatsCreatedMs(b);
+            });
         });
 
         // Sort albums by creation date (oldest first)
@@ -3521,7 +3755,7 @@ window.beatsShowArtistPage = function(uid) {
             html += '<div style="margin-bottom:16px;">';
             albumList.forEach(function(alb) {
                 var albumUid = 'album_' + alb.id.replace(/[^a-zA-Z0-9]/g, '');
-                var typeLabel = (alb.type === 'ep' ? 'EP' : 'Album');
+                var typeLabel = (alb.type === 'ep' ? 'EP' : (alb.type === 'single' ? 'Single' : 'Album'));
                 html += '<div style="margin-bottom:10px;border:1px solid var(--border);border-radius:12px;overflow:hidden;background:var(--card-bg);">' +
                     '<div onclick="var el=document.getElementById(\'' + albumUid + '\');el.style.display=el.style.display===\'none\'?\'block\':\'none\';this.querySelector(\'span\').textContent=el.style.display===\'none\'?\'▸\':\'▾\'" style="display:flex;align-items:center;gap:12px;padding:12px;cursor:pointer;transition:0.15s;" onmouseover="this.style.background=\'rgba(247,147,26,0.05)\'" onmouseout="this.style.background=\'none\'">' +
                         '<div style="width:52px;height:52px;border-radius:8px;background:linear-gradient(135deg,#1e293b,#0f172a);display:flex;align-items:center;justify-content:center;font-size:1.2rem;flex-shrink:0;overflow:hidden;">' + (alb.cover ? '<img src="' + _safeCover(alb.cover) + '" style="width:100%;height:100%;object-fit:cover;">' : '💿') + '</div>' +
@@ -3537,7 +3771,7 @@ window.beatsShowArtistPage = function(uid) {
                     var origIdx = tracks.indexOf(t);
                     html += '<div style="display:flex;align-items:center;gap:10px;padding:7px 8px;border-radius:8px;cursor:pointer;transition:0.15s;margin-bottom:3px;" onmouseover="this.style.background=\'rgba(247,147,26,0.05)\'" onmouseout="this.style.background=\'none\'">' +
                         '<div data-bq-t1="' + _beatsIdAttr(uid) + '" onclick="document.getElementById(\'beatsArtistOverlay\').remove();beatsArtistPlayTrack(this.dataset.bqT1,' + origIdx + ')" style="display:flex;align-items:center;gap:10px;flex:1;min-width:0;">' +
-                            '<div style="width:22px;color:var(--text-faint);font-size:0.7rem;text-align:center;flex-shrink:0;">' + (t.trackNumber || '') + '</div>' +
+                            '<div style="width:22px;color:var(--text-faint);font-size:0.7rem;text-align:center;flex-shrink:0;">' + (t.trackNumber || (alb.tracks.indexOf(t) + 1)) + '</div>' +
                             '<div style="flex:1;min-width:0;">' +
                                 '<div style="color:var(--heading);font-weight:600;font-size:0.8rem;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">' + beatsSlot(t.title || 'Untitled') + '</div>' +
                                 '<div style="color:var(--text-faint);font-size:0.6rem;">▶ ' + _formatPlays(t.plays || 0) + (t.likes ? ' · ❤ ' + t.likes : '') + (t.releaseDate ? ' · ' + escapeHtml(t.releaseDate) : '') + '</div>' +
