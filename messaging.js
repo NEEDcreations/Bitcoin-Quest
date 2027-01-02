@@ -950,8 +950,8 @@ window.showUserProfile = function(uid) {
             // Lightning
             '<div style="display:flex;align-items:center;gap:8px;padding:10px 12px;background:rgba(234,179,8,0.07);border:1px solid rgba(234,179,8,0.2);border-radius:10px;">' +
                 '<span style="font-size:1rem;">\u26A1</span>' +
-                '<span style="color:#eab308;font-size:0.78rem;font-weight:600;">needcreations@zeuspay.com</span>' +
-                '<button onclick="event.stopPropagation();navigator.clipboard.writeText(\'needcreations@zeuspay.com\');if(typeof showToast===\'function\')showToast(\'\u26A1 Copied!\')" style="margin-left:auto;padding:4px 8px;background:none;border:1px solid rgba(234,179,8,0.3);border-radius:6px;color:#eab308;font-size:0.65rem;font-weight:700;cursor:pointer;">Copy</button>' +
+                '<span style="color:#eab308;font-size:0.78rem;font-weight:600;">needcreations@coinos.io</span>' +
+                '<button onclick="event.stopPropagation();navigator.clipboard.writeText(\'needcreations@coinos.io\');if(typeof showToast===\'function\')showToast(\'\u26A1 Copied!\')" style="margin-left:auto;padding:4px 8px;background:none;border:1px solid rgba(234,179,8,0.3);border-radius:6px;color:#eab308;font-size:0.65rem;font-weight:700;cursor:pointer;">Copy</button>' +
             '</div>' +
             '</div></div>';
         document.body.appendChild(_nd.firstChild);
