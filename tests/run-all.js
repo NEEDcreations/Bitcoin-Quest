@@ -272,6 +272,7 @@ const TESTS = [
     { name: 'Flex single award', file: 'test-flex-single-award.js' },
     { name: 'Android assetlinks', file: 'test-assetlinks.js' },
     { name: 'Staging build output guards', file: 'test-staging-build-guards.js' },
+    { name: 'Hosting allowlist rerun with _site in tree', file: 'test-hosting-allowlist-rerun.js' },
     { name: 'Firestore backup copy guards', file: 'test-backup-copy-guards.js' },
     { name: 'New-user fixes (Week 1)', file: 'test-onboarding-w1-1125.js' },
     { name: 'Guided tour for new players', file: 'test-guided-tour.js' },

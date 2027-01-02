@@ -39,10 +39,12 @@ both = allow & deny
 if both:
     sys.exit('REFUSING: in both allowlist and denylist: %s' % sorted(both)[:5])
 
-SKIP_DIRS = {'.git', 'node_modules', '__pycache__'}
+SKIP_DIRS = {'.git', 'node_modules', '__pycache__', '.firebase'}
 present = set()
 for root, dirs, fs in os.walk(src):
-    dirs[:] = [d for d in dirs if d not in SKIP_DIRS]
+    # OUT may sit inside SRC (firebase.json predeploy builds $PROJECT_DIR/_site);
+    # an earlier build there is our own output, not unreviewed source files.
+    dirs[:] = [d for d in dirs if d not in SKIP_DIRS and os.path.join(root, d) != out]
     for f in fs:
         if f == '.git':
             continue

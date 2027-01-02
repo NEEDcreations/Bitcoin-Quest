@@ -638,6 +638,7 @@ tests/test-home-chat-preview.js
 tests/test-home-clock.js
 tests/test-home-lb-header-1220.js
 tests/test-home-start-here.js
+tests/test-hosting-allowlist-rerun.js
 tests/test-hot-topics.js
 tests/test-html-integrity.js
 tests/test-html-script-close.js
