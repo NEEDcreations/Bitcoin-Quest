@@ -155,7 +155,7 @@
     <link rel="preload" href="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-check-compat.js" as="script" integrity="sha384-HTm9DHQcJ0avSI5BWVmeKtm3+YULHbl/wgtLQaMGgYEZLQ8cINY+UF+ZsliUaBvK" crossorigin="anonymous">
     <link rel="preload" href="https://www.gstatic.com/firebasejs/9.23.0/firebase-auth-compat.js" as="script" integrity="sha384-xD1t9dGSVKobUztxDkv6xUI0H4AnFz0NxwlgDJJ7FDlblG9xxr1Z9iauCZuJYj6p" crossorigin="anonymous">
 
-    <link rel="preload" href="/bundle.min.js?v=20261231_v2963" as="script">
+    <link rel="preload" href="/bundle.min.js?v=20270102_v2964" as="script">
 
     <link rel="preload" href="https://assets.bitcoineducation.quest/images/btc-grad-logo-sm.jpg" as="image" referrerpolicy="no-referrer">
     <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js" defer integrity="sha384-ajMUFBUFMCyjh8uxJg6bkGcKe9RTolyjwbxB3yES0QQMenP3Oztj/W9vA2SJPcIh" crossorigin="anonymous"></script>
@@ -2296,6 +2296,26 @@
                 <p class="home-sats-note">Optional small Lightning sats are for adults 18+ only. Caps and rules are in the <a href="/terms.html" target="_blank" rel="noopener" style="color:var(--accent);">Terms</a>.</p>
                 <span id="homeTopicCount" hidden>Bitcoin topics</span>
                 </div>
+                <style>
+                #homeDeveloperDonations { position:relative; z-index:1; display:flex; align-items:center; justify-content:space-between; gap:16px; width:100%; box-sizing:border-box; margin:0 0 16px; padding:18px 20px; background:linear-gradient(135deg,rgba(247,147,26,0.16),rgba(247,147,26,0.04)),var(--card-bg,#0f172a); border:2px solid #f7931a; border-radius:16px; box-shadow:0 0 24px rgba(247,147,26,0.16); color:var(--text,#e2e8f0); text-align:left; font-family:inherit; }
+                #homeDeveloperDonations h2 { margin:0 0 6px; font-size:clamp(1.05rem,3.5vw,1.3rem); line-height:1.3; font-weight:800; color:var(--heading,#f8fafc); overflow-wrap:anywhere; }
+                #homeDeveloperDonations p { margin:0; font-size:0.9rem; line-height:1.45; color:var(--text-muted,#cbd5e1); }
+                #homeDeveloperDonations .home-donate-copy { min-width:0; flex:1; }
+                #homeDeveloperDonations button { flex:none; min-height:44px; padding:12px 22px; border:0; border-radius:10px; background:#f7931a; color:#111827; font-family:inherit; font-size:0.95rem; font-weight:800; cursor:pointer; touch-action:manipulation; }
+                #homeDeveloperDonations button:hover { background:#ffab40; }
+                #homeDeveloperDonations button:focus-visible { outline:3px solid currentColor; outline-offset:3px; }
+                @media (max-width:600px) {
+                    #homeDeveloperDonations { flex-direction:column; align-items:stretch; gap:12px; padding:16px; text-align:center; }
+                    #homeDeveloperDonations button { width:100%; }
+                }
+                </style>
+                <section id="homeDeveloperDonations" aria-labelledby="homeDeveloperDonationsTitle">
+                    <div class="home-donate-copy">
+                        <h2 id="homeDeveloperDonationsTitle">Donations for the developers of Bitcoin Quest</h2>
+                        <p>Your support helps us keep Bitcoin Quest free and open for everyone.</p>
+                    </div>
+                    <button type="button" onclick="if(typeof window.showDonateModal==='function'){window.showDonateModal();}else if(typeof showDonateModal==='function'){showDonateModal();}else{var p=document.getElementById('donatePanelInner');if(p){p.style.display='block';p.scrollIntoView({behavior:'smooth',block:'center'});}}">⚡ Donate</button>
+                </section>
                 <!-- Experience bar placeholder: onboarding.js fills this same element (mountHomeModeBar reuses it). -->
                 <section id="bqHomeModeBar" aria-label="Experience Mode"></section>
                 <div id="bqAadsHome" class="bq-ad-slot bq-ad-slot-home" hidden aria-label="Advertisement"></div>
@@ -2743,9 +2763,9 @@
                     </div>
                 <div id="donateSection"><div id="donatePanelInner" style="display:none;margin-top:10px;padding:16px 20px;background:var(--card-bg);border:1px solid var(--border);border-radius:12px;text-align:center;">
                     <p style="color:var(--text-muted);font-size:0.85rem;margin-bottom:16px;">Donations are greatly appreciated and go towards site upkeep. Thank you for your support!</p>
-                    <img src="/donation-qr.jpg" loading="lazy" alt="Bitcoin Donation QR Code" style="width:200px;height:auto;margin-bottom:12px;border:2px solid var(--border);border-radius:8px;box-shadow:0 2px 12px rgba(0,0,0,0.1);">
-                    <div style="color:var(--accent);font-weight:600;font-size:0.95rem;margin-bottom:8px;">spontaneousleopard54@zeuspay.com</div>
-                    <button onclick="navigator.clipboard.writeText('spontaneousleopard54@zeuspay.com');if(typeof showToast==='function')showToast('📋 Lightning Address copied!')" style="padding:10px 24px;background:var(--accent);color:#fff;border:none;border-radius:10px;font-size:0.85rem;font-weight:700;cursor:pointer;font-family:inherit;margin-bottom:12px;">📋 Copy Lightning Address</button>
+                    <img src="/donation-qr.jpg?v=20270102_v2964" loading="lazy" alt="Bitcoin Donation QR Code" style="width:200px;height:auto;margin-bottom:12px;border:2px solid var(--border);border-radius:8px;box-shadow:0 2px 12px rgba(0,0,0,0.1);">
+                    <div style="color:var(--accent);font-weight:600;font-size:0.95rem;margin-bottom:8px;">needcreations@zeuspay.com</div>
+                    <button onclick="navigator.clipboard.writeText('needcreations@zeuspay.com');if(typeof showToast==='function')showToast('📋 Lightning Address copied!')" style="padding:10px 24px;background:var(--accent);color:#fff;border:none;border-radius:10px;font-size:0.85rem;font-weight:700;cursor:pointer;font-family:inherit;margin-bottom:12px;">📋 Copy Lightning Address</button>
                     <br>
                     <button onclick="var el=document.getElementById('homeDonateMore');el.style.display=el.style.display==='none'?'block':'none';this.textContent=el.style.display==='none'?'💳 More Ways to Donate ▼':'💳 Hide Other Methods ▲'" style="padding:10px 20px;background:var(--card-bg);border:1px solid var(--border);border-radius:10px;color:var(--text);font-size:0.85rem;font-weight:700;cursor:pointer;font-family:inherit;margin-bottom:10px;">💳 More Ways to Donate ▼</button>
                     <div id="homeDonateMore" style="display:none;text-align:left;max-width:340px;margin:10px auto 0;">
@@ -3107,10 +3127,10 @@
     <script src="/survey.js?v=20261128_v2744" defer></script>
     <script src="/ranking.js?v=20261231_v2946" defer></script>    <!-- Critical: needed for initial page render -->
     <script src="/tctv-ch22-locked.js?v=20261224_v2889" defer></script>
-    <script src="/bundle.min.js?v=20261231_v2963" defer fetchpriority="high"></script>
+    <script src="/bundle.min.js?v=20270102_v2964" defer fetchpriority="high"></script>
 
     <script src="/bundle-ready.js?v=20261027_v2394" defer></script>
-    <script src="/features.registry.js?v=20261226_v2892" defer></script>
+    <script src="/features.registry.js?v=20270102_v2964" defer></script>
     <script src="/favorites.js?v=20261105_v2501" defer></script>
     <script src="/tctv-originals.js?v=20261209_v2804" defer></script>
     <script src="/tctv-originals-player.js?v=20261128_v2744" defer></script>
@@ -3121,7 +3141,7 @@
     <script src="/today-card.js?v=20261231_v2940" defer></script>
     <script src="/holiday-prompts.js?v=20261223_v2885" defer></script>
     <script src="/ny-peer-gift.js?v=20261231_v2947" defer></script>
-    <script src="/home-clock.js?v=20261231_v2963" defer></script>
+    <script src="/home-clock.js?v=20270102_v2964" defer></script>
     <script src="/explore-topic.js?v=20261209_v2846" defer></script>
     <script src="/citadel-spark.js?v=20261220_v2877" defer></script>
     <script src="/achievement-share.js?v=20261220_v2879" defer></script>
@@ -3135,7 +3155,7 @@
     <script src="/onboarding.js?v=20261219_v2871" defer></script>
     <script src="/learning-quests.js?v=20261226_v2892" defer></script>
     <script src="/ads.js?v=20261230_v2939" defer></script>
-    <script src="/desktop-rails.js?v=20261231_v2963" defer></script>
+    <script src="/desktop-rails.js?v=20270102_v2964" defer></script>
     <!-- timechain-tv.js is lazy-loaded on demand (282KB saved on non-TCTV page loads) -->
     <!-- Beats censor runs before chat, notifications, and Bitcoin Beats draw titles. -->
     <script src="/beats-censor.js?v=20261022_v2322"></script>

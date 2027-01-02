@@ -2108,7 +2108,7 @@
 
     // Preload local QR lib so donate modal can render instantly
     var _donateQRDataUri = null;
-    var _donateLnAddr = 'spontaneousleopard54@zeuspay.com';
+    var _donateLnAddr = 'needcreations@zeuspay.com';
     setTimeout(function() {
         function _cacheDonateQR() {
             if (typeof _localQRDataUrl === 'function') {

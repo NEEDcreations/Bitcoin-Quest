@@ -17141,8 +17141,8 @@ window.showUserProfile = function(uid) {
             // Lightning
             '<div style="display:flex;align-items:center;gap:8px;padding:10px 12px;background:rgba(234,179,8,0.07);border:1px solid rgba(234,179,8,0.2);border-radius:10px;">' +
                 '<span style="font-size:1rem;">\u26A1</span>' +
-                '<span style="color:#eab308;font-size:0.78rem;font-weight:600;">spontaneousleopard54@zeuspay.com</span>' +
-                '<button onclick="event.stopPropagation();navigator.clipboard.writeText(\'spontaneousleopard54@zeuspay.com\');if(typeof showToast===\'function\')showToast(\'\u26A1 Copied!\')" style="margin-left:auto;padding:4px 8px;background:none;border:1px solid rgba(234,179,8,0.3);border-radius:6px;color:#eab308;font-size:0.65rem;font-weight:700;cursor:pointer;">Copy</button>' +
+                '<span style="color:#eab308;font-size:0.78rem;font-weight:600;">needcreations@zeuspay.com</span>' +
+                '<button onclick="event.stopPropagation();navigator.clipboard.writeText(\'needcreations@zeuspay.com\');if(typeof showToast===\'function\')showToast(\'\u26A1 Copied!\')" style="margin-left:auto;padding:4px 8px;background:none;border:1px solid rgba(234,179,8,0.3);border-radius:6px;color:#eab308;font-size:0.65rem;font-weight:700;cursor:pointer;">Copy</button>' +
             '</div>' +
             '</div></div>';
         document.body.appendChild(_nd.firstChild);
@@ -26523,7 +26523,7 @@ document.addEventListener('btcProfileSaved', function() {
 
     // Preload local QR lib so donate modal can render instantly
     var _donateQRDataUri = null;
-    var _donateLnAddr = 'spontaneousleopard54@zeuspay.com';
+    var _donateLnAddr = 'needcreations@zeuspay.com';
     setTimeout(function() {
         function _cacheDonateQR() {
             if (typeof _localQRDataUrl === 'function') {
